@@ -1,0 +1,187 @@
+---
+doc: KERNEL_REQUIREMENTS
+audience: [human, agent]
+status: draft
+owner: ai-review
+last_reviewed: 2026-08-02
+---
+
+# Kernel Requirements
+
+> This is the actual point of this repo existing before any code does.
+> Every item below comes from walking `ARCHITECTURE.md`'s pipeline stage
+> by stage against AI Memory's *real, current* implementation (Milestones
+> 1-7) — not from imagining what a kernel might someday need. Where AI
+> Memory already does exactly what's needed, that's stated too; the
+> gaps are only interesting in contrast to what's already solid.
+
+## What AI Memory already provides
+
+Worth stating plainly, since a gap list reads as more critical than it
+is: the actual retrieval pipeline this repo needs — index a repo, search
+it, gather grouped context for a task — already exists and works
+(`internal/indexer`, `internal/search`, `internal/retriever`,
+`internal/contextbuilder`, verified end-to-end through Milestone 6/7).
+Nothing below says "rebuild retrieval." Everything below is either "make
+it reachable from outside the module" or "extend it slightly for a
+review-shaped task instead of a question-shaped one."
+
+## Blocking — required before any AI Review code can exist at all
+
+### 1. No public Go API — everything is under `internal/`
+
+Every package this repo would need
+(`internal/kernel`, `internal/search`, `internal/retriever`,
+`internal/contextbuilder`, `internal/indexer`, `internal/storage/sqlite`,
+`internal/collector/filesystem`, `internal/parser/markdown`) lives under
+`internal/`. Go's own visibility rule means no code outside the
+`github.com/truelogics/ai-memory` module — including this sibling
+repo — can import any of it, full stop. This isn't a design gap so much
+as a hard compiler wall.
+
+**What's needed:** a `pkg/` surface (already reserved, empty, since Step
+7) that re-exports whatever a library consumer actually needs. Not
+"promote everything to `pkg/`" — a deliberate, narrow public API (see
+#2), because whatever lands in `pkg/` immediately becomes something this
+repo (and anything else that shows up later) can depend on and break
+against.
+
+### 2. No `memory.Index()` / `memory.Search()` / `memory.Context()` facade
+
+Today, wiring `Collector` + `Parser` + `Normalizer` + `Chunker` +
+`Indexer` + `Storage` + `Graph` + `Search` + `Retriever` +
+`ContextBuilder` together happens once, ad hoc, inside `internal/cli`'s
+functions (`Init`, `Index`, `Sync`, `Search`, `Context`) — and that
+wiring is itself unexported. A library consumer shouldn't need to know
+`Collector`/`Parser`/`Chunker` exist at all; it wants three verbs.
+
+**What's needed:** a public type (`memory.Memory` or similar) whose
+construction hides the wiring `internal/cli` currently duplicates, with
+roughly the shape the original Step 8 prompt already sketched:
+
+```go
+m, err := memory.Open(workspaceDir)
+result, err := m.Index(ctx, repoPath)       // or Sync
+bundle, err := m.Context(ctx, task)
+```
+
+### 3. No documented multi-repo workspace pattern for a target repo plus the standard engineering knowledge base
+
+AI Review reviewing some application repo almost certainly also wants
+`engineering/`'s rules and ADRs in the same search — a target repo's own
+architecture *and* the org-wide rulebook, not one or the other. AI
+Memory's Workspace already technically supports this (`eng add` registers
+more repos into one workspace) — but there's no documented pattern for
+"attach the standard engineering knowledge base to any arbitrary target
+repo," and the facade in #2 needs to make this easy, not just possible.
+
+## Needed to complete a first working pipeline (not to prototype retrieval alone)
+
+### 4. `ContextBuilder`'s output is terminal-shaped, not prompt-shaped
+
+`contextbuilder.ContextBuilder.Build()` returns
+`AssembledContext{Task, Body string}` — `Body` is plain text formatted
+for a terminal (`eng ask`'s actual use case). An LLM prompt needs more:
+
+- **Token-budget awareness** — trimming lower-priority groups when the
+  bundle plus the diff would exceed the model's context window. Nothing
+  in the kernel today estimates size/token count for a `SearchResult` or
+  a `RetrievalGroup`.
+- **Citable structure** — so the LLM can say "per ADR-0003" and that's
+  checkable, not prose the reviewer has to trust. A flat text blob
+  doesn't preserve which fact came from which source document.
+
+**Good news:** `kernel.ContextBuilder` is already an interface — AI
+Review can supply its own implementation without changing AI Memory,
+*once #1 makes the interface and `RetrievalBundle` importable at all*.
+This is really a corollary of #1, not a separate kernel change, but it's
+worth naming so nobody assumes the existing text-formatting
+`ContextBuilder` is what a prompt-building consumer should reuse as-is.
+
+### 5. No git-diff-range input anywhere in the kernel
+
+`internal/collector/filesystem`'s `IncrementalCollector` already knows
+how to diff against a single commit (`CollectChanged`, for `eng sync`).
+Nothing accepts an arbitrary *range* (`main...HEAD`) the way a PR review
+needs. This may not need a kernel change at all — `ARCHITECTURE.md`'s
+Diff Reader stage could shell out to `git diff` itself and only hand AI
+Memory the resulting file list/description — but it's an open question
+whether diff-range reading belongs in AI Review or is generically useful
+enough that `internal/collector/filesystem` should expose it too.
+
+## Real gaps, not blocking a first version
+
+### 6. No path-glob-scoped rule lookup
+
+`DOMAIN_MODEL.md`'s original Rule design included `applies_to: string[]`
+(glob patterns) and `KNOWLEDGE_MODEL.md` names "what rules apply to this
+path?" as a goal — but the schema and Search that actually got built
+(Step 7/8) never wired glob-matching against a set of changed file paths.
+Today, "which rules apply to this PR" can only mean "keyword-search the
+Rules group and hope the terms overlap," not "give me every rule whose
+`applies_to` glob matches `apps/auth/**`." For a PR review, this is the
+difference between a useful answer and a lucky one.
+
+### 7. Rule severity isn't a queryable field
+
+Rules carry conceptual `severity` (error/warn/info) in the domain model,
+but the markdown parser only extracts front-matter into generic
+Metadata/Tags — nothing marks severity as special, so AI Review can't
+ask for "error-severity violations first."
+
+### 8. No "similar past PRs" — no PR/Issue ingestion exists
+
+Confirmed non-goal since RFC-0001, still true today. This repo's own
+`VISION.md` explicitly excludes it from a first version for exactly this
+reason. Recorded here so it isn't forgotten once a GitHub Source
+eventually gets built (deferred, per the current decision not to build
+M9 yet) — "similar previous PRs" is *this* requirement, specifically,
+not a vague future nice-to-have.
+
+### 9. No ownership/"who should review this" signal
+
+`Person` is still a DOMAIN_MODEL.md concept, not a real entity (Milestone
+3+, unimplemented). Not needed for context-quality review comments; would
+matter for auto-assigning reviewers, which is out of scope per
+`VISION.md`'s non-goals anyway.
+
+### 10. No Document-to-code mapping (which files does this ADR actually describe)
+
+Relationships today are Document↔Document only (Milestone 1's scope).
+"Does ADR-0003 actually relate to `apps/auth/*.go`" isn't answerable —
+that would need Component/Service as real entities (still deferred per
+`KNOWLEDGE_MODEL.md`'s own open questions), not just documents.
+
+### 11. No versioning/compatibility contract
+
+The moment this repo imports AI Memory as a Go module, someone needs a
+policy for what "breaking change" means and how it's communicated (semver
+tags? a documented deprecation window?). Doesn't exist yet because
+nothing has needed it yet — this repo existing is what makes it needed.
+
+### 12. No "ensure this is indexed" convenience for CI
+
+Running in CI, AI Review needs the target repo indexed before it can
+request context. Today that's a separate `eng sync` step a CI job would
+have to know to run first. Workable, but the facade in #2 should probably
+make "index if stale, then get context" one call, not two steps a caller
+can forget to sequence correctly.
+
+### 13. Branch semantics for context are undecided
+
+If AI Memory indexed `main` before this PR's branch diverged, does its
+context reflect `main`'s architecture docs, or does `eng sync` see the PR
+branch's checked-out state (including any docs *this PR* changed)? Not a
+missing capability so much as an undecided semantic worth deciding
+deliberately rather than by accident of whatever happens to be checked
+out when indexing runs.
+
+## Summary: what this means for AI Memory's next milestones
+
+Per the standing rule — "does this make AI Review better?" — items 1-3
+are the actual next kernel milestones, in order, since nothing past them
+is buildable without them. Items 4-5 complete a first working pipeline.
+Items 6-13 are real, but only become urgent once a first version of AI
+Review is running against real PRs and these limits are actually felt,
+not just anticipated — which is the entire point of building this repo's
+documentation before its code.
