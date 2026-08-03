@@ -83,6 +83,65 @@ type requestBody struct {
 	// for a second reason beyond model-version drift (RFC-0002
 	// Trade-offs).
 	Temperature *float64 `json:"temperature,omitempty"`
+	// OutputConfig requests structured output matching Validator's exact
+	// schema (Sprint 5 M1 finding: a prose "respond with JSON" instruction
+	// alone let the model wrap its answer in markdown code fences,
+	// producing a raw.Text Validator couldn't parse — output_config.format
+	// makes the shape a guarantee, not a request. RFC-0003: this is the
+	// claude Provider's own choice of "how a backend gets there," not a
+	// change to Validator's contract).
+	OutputConfig outputConfig `json:"output_config"`
+}
+
+type outputConfig struct {
+	Format outputFormat `json:"format"`
+}
+
+type outputFormat struct {
+	Type   string         `json:"type"`
+	Schema map[string]any `json:"schema"`
+}
+
+// findingSchema mirrors validator.rawFinding/rawReference exactly — keep
+// the two in sync if either changes.
+var findingSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"summary": map[string]any{"type": "string"},
+		"findings": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"severity":   map[string]any{"type": "string", "enum": []string{"error", "warning", "info"}},
+					"category":   map[string]any{"type": "string", "enum": []string{"architecture", "security", "style", "correctness"}},
+					"file":       map[string]any{"type": "string"},
+					"line":       map[string]any{"type": "integer"},
+					"message":    map[string]any{"type": "string"},
+					"confidence": map[string]any{"type": "string", "enum": []string{"high", "medium", "low"}},
+					"suggestion": map[string]any{"type": "string"},
+					"references": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"path":  map[string]any{"type": "string"},
+								"score": map[string]any{"type": "number"},
+							},
+							"required":             []string{"path", "score"},
+							"additionalProperties": false,
+						},
+					},
+				},
+				"required":             []string{"severity", "category", "file", "line", "message", "confidence", "suggestion", "references"},
+				"additionalProperties": false,
+			},
+		},
+		"suggestions": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"questions":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	},
+	"required":             []string{"summary", "findings", "suggestions", "questions"},
+	"additionalProperties": false,
 }
 
 type message struct {
@@ -118,9 +177,10 @@ type errorBody struct {
 // cancellation, imposes no default timeout of its own.
 func (p *Provider) Complete(ctx context.Context, prompt domain.Prompt) (domain.Completion, error) {
 	payload, err := json.Marshal(requestBody{
-		Model:     p.cfg.Model,
-		MaxTokens: p.cfg.MaxTokens,
-		Messages:  []message{{Role: "user", Content: prompt.Text}},
+		Model:        p.cfg.Model,
+		MaxTokens:    p.cfg.MaxTokens,
+		Messages:     []message{{Role: "user", Content: prompt.Text}},
+		OutputConfig: outputConfig{Format: outputFormat{Type: "json_schema", Schema: findingSchema}},
 	})
 	if err != nil {
 		return domain.Completion{}, &provider.Error{Kind: provider.ErrKindUnknown, Err: fmt.Errorf("claude: encode request: %w", err)}
