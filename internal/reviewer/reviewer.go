@@ -29,6 +29,11 @@ type Reviewer struct {
 	Provider       engine.Provider
 	Validator      engine.Validator
 	Formatter      engine.Formatter
+	// MinSeverity, if set, drops Findings less severe than it before
+	// formatting — .eng.yaml's review.severity_threshold (Sprint 6
+	// Milestone 1), a display filter only. Zero value ("") applies no
+	// filtering: every Finding is shown, the pre-existing behavior.
+	MinSeverity domain.Severity
 }
 
 var _ engine.Reviewer = (*Reviewer)(nil)
@@ -76,6 +81,9 @@ func (r *Reviewer) Review(ctx context.Context, target domain.ReviewTarget) (doma
 		return session, fmt.Errorf("reviewer: validate: %w", err)
 	}
 	review.Task = task
+	if r.MinSeverity != "" {
+		review.Findings = filterBySeverity(review.Findings, r.MinSeverity)
+	}
 	session.Review = review
 
 	output, err := r.Formatter.Format(ctx, review)
@@ -85,4 +93,15 @@ func (r *Reviewer) Review(ctx context.Context, target domain.ReviewTarget) (doma
 	session.Output = output
 
 	return session, nil
+}
+
+// filterBySeverity keeps only Findings at least as severe as min.
+func filterBySeverity(findings []domain.Finding, min domain.Severity) []domain.Finding {
+	kept := make([]domain.Finding, 0, len(findings))
+	for _, f := range findings {
+		if f.Severity.AtLeastAsSevereAs(min) {
+			kept = append(kept, f)
+		}
+	}
+	return kept
 }

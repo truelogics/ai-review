@@ -187,3 +187,90 @@ func TestReviewInvalidUsage(t *testing.T) {
 		t.Fatalf("run() exit code = %d, want %d", code, exitInvalidUsage)
 	}
 }
+
+// TestReviewSeverityThresholdFiltersFindings exercises .eng.yaml's
+// review.severity_threshold end to end (Sprint 6 Milestone 1).
+// FakeProvider always reports exactly one "warning" Finding
+// (internal/provider/fake) — a threshold of "error" must drop it from
+// the rendered output.
+func TestReviewSeverityThresholdFiltersFindings(t *testing.T) {
+	t.Setenv(fakeProviderOptIn, "1")
+	dir := t.TempDir()
+	writeFile(t, dir, "README.md", "# Demo\n\nOriginal content about authentication.\n")
+	writeFile(t, dir, ".eng.yaml", "review:\n  severity_threshold: error\n")
+	initRepo(t, dir)
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "initial")
+
+	writeFile(t, dir, "README.md", "# Demo\n\nUpdated content about authentication and JWT.\n")
+
+	indexWorkspace(t, dir)
+	chdir(t, dir)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"."}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("run() exit code = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+	}
+
+	out := stdout.String()
+	if strings.Contains(out, "Warning: README.md:1") {
+		t.Errorf("output = %q, want the warning Finding dropped by severity_threshold: error", out)
+	}
+	if !strings.Contains(out, "## Summary") {
+		t.Errorf("output missing \"## Summary\"; full output:\n%s", out)
+	}
+}
+
+// TestReviewDefaultBranchOverride exercises .eng.yaml's
+// review.default_branch end to end (Sprint 6 Milestone 1): a repo whose
+// trunk is neither origin/HEAD, main, nor master would otherwise fail
+// auto-detection entirely.
+func TestReviewDefaultBranchOverride(t *testing.T) {
+	t.Setenv(fakeProviderOptIn, "1")
+	dir := t.TempDir()
+	writeFile(t, dir, "README.md", "# Demo\n\nOriginal content about authentication.\n")
+	writeFile(t, dir, ".eng.yaml", "review:\n  default_branch: trunk\n")
+
+	runGit(t, dir, "init", "-q", "-b", "trunk")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "initial")
+
+	writeFile(t, dir, "README.md", "# Demo\n\nUpdated content about authentication and JWT.\n")
+
+	indexWorkspace(t, dir)
+	chdir(t, dir)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"."}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("run() exit code = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "## Findings") {
+		t.Errorf("output missing \"## Findings\"; want review.default_branch: trunk to let auto-detection-free diffing succeed. Full output:\n%s", stdout.String())
+	}
+}
+
+// TestReviewInvalidConfigFailsSystemError exercises Load's validation —
+// an unrecognized severity_threshold must fail review . clearly rather
+// than silently ignoring the malformed .eng.yaml.
+func TestReviewInvalidConfigFailsSystemError(t *testing.T) {
+	t.Setenv(fakeProviderOptIn, "1")
+	dir := t.TempDir()
+	writeFile(t, dir, "README.md", "# Demo\n")
+	writeFile(t, dir, ".eng.yaml", "review:\n  severity_threshold: catastrophic\n")
+	initRepo(t, dir)
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "initial")
+
+	indexWorkspace(t, dir)
+	chdir(t, dir)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"."}, &stdout, &stderr)
+	if code != exitSystemError {
+		t.Fatalf("run() exit code = %d, want %d (stderr: %s)", code, exitSystemError, stderr.String())
+	}
+}

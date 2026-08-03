@@ -20,6 +20,10 @@ import (
 // directory's git repository.
 type GitProvider struct {
 	Dir string
+	// DefaultBranch overrides auto-detection (origin/HEAD, then main,
+	// then master) when set — .eng.yaml's review.default_branch
+	// (Sprint 6 Milestone 1). Empty keeps the pre-existing behavior.
+	DefaultBranch string
 }
 
 // New returns a GitProvider rooted at dir.
@@ -66,9 +70,15 @@ func (p *GitProvider) resolveWorkingTree(ctx context.Context) (domain.Diff, erro
 	return domain.Diff{Files: files, Patch: patch}, nil
 }
 
-// defaultBranch detects the repository's default branch via the
-// origin remote's HEAD, falling back to main then master — RFC-0002.
+// defaultBranch returns DefaultBranch if configured (.eng.yaml's
+// review.default_branch — Sprint 6 Milestone 1), skipping auto-detection
+// entirely: an explicit configuration is trusted, not merely consulted
+// as a first guess. Otherwise detects via the origin remote's HEAD,
+// falling back to main then master — RFC-0002.
 func (p *GitProvider) defaultBranch(ctx context.Context) (string, error) {
+	if p.DefaultBranch != "" {
+		return p.DefaultBranch, nil
+	}
 	if ref, err := p.run(ctx, "symbolic-ref", "refs/remotes/origin/HEAD"); err == nil {
 		ref = strings.TrimSpace(ref)
 		if idx := strings.LastIndex(ref, "/"); idx >= 0 {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/truelogics/ai-memory/pkg/memory"
+	"github.com/truelogics/ai-review/internal/config"
 	"github.com/truelogics/ai-review/internal/domain"
 	"github.com/truelogics/ai-review/internal/engine"
 	"github.com/truelogics/ai-review/internal/formatter/markdown"
@@ -78,6 +79,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitNotIndexed
 	}
 
+	cfg, err := config.Load(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitSystemError
+	}
+
 	p, err := selectProvider()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -91,14 +98,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	defer m.Close()
 
+	tp := target.New(dir)
+	tp.DefaultBranch = cfg.Review.DefaultBranch
+
 	rv := &reviewer.Reviewer{
-		TargetProvider: target.New(dir),
+		TargetProvider: tp,
 		TaskBuilder:    taskbuilder.New(),
 		Memory:         m,
 		PromptBuilder:  promptbuilder.New(),
 		Provider:       p,
 		Validator:      validator.New(),
 		Formatter:      markdown.New(),
+	}
+	if min, ok := cfg.MinSeverity(); ok {
+		rv.MinSeverity = min
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), providerTimeout)

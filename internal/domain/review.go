@@ -11,6 +11,26 @@ const (
 	SeverityInfo    Severity = "info"
 )
 
+var severityRank = map[Severity]int{
+	SeverityError:   0,
+	SeverityWarning: 1,
+	SeverityInfo:    2,
+}
+
+// AtLeastAsSevereAs reports whether s is at least as severe as other
+// (lower or equal rank) — e.g. SeverityError.AtLeastAsSevereAs(SeverityWarning)
+// is true. An unrecognized Severity ranks below every known one, so it
+// never satisfies a threshold — never silently treated as more severe
+// than intended.
+func (s Severity) AtLeastAsSevereAs(other Severity) bool {
+	sRank, sKnown := severityRank[s]
+	otherRank, otherKnown := severityRank[other]
+	if !sKnown || !otherKnown {
+		return false
+	}
+	return sRank <= otherRank
+}
+
 // Category groups a Finding. Open which categories v1 actually needs
 // (RFC-0001 Section 9) — the type exists so Findings are groupable
 // without inventing an enum that implementation will immediately
