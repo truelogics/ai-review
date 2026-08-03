@@ -65,6 +65,9 @@ func (f *Formatter) Format(ctx context.Context, review domain.Review) ([]byte, e
 		findings := byFile(review.Findings, file)
 		for _, finding := range findings {
 			fmt.Fprintf(&b, "### %s: %s:%d\n\n", severityTitle[finding.Severity], finding.File, finding.Line)
+			if finding.Category != "" {
+				fmt.Fprintf(&b, "**Category:** %s\n\n", finding.Category)
+			}
 			fmt.Fprintf(&b, "**Message:** %s\n\n", finding.Message)
 			if title, ok := confidenceTitle[finding.Confidence]; ok {
 				fmt.Fprintf(&b, "**Confidence:** %s\n\n", title)

@@ -19,7 +19,7 @@ import (
 
 const (
 	defaultBaseURL    = "https://api.anthropic.com"
-	defaultModel      = "claude-sonnet-4-5"
+	defaultModel      = "claude-sonnet-5"
 	defaultMaxTokens  = 4096
 	anthropicVersion  = "2023-06-01"
 	apiKeyEnvVariable = "ANTHROPIC_API_KEY"
@@ -71,10 +71,18 @@ func New(cfg Config) (*Provider, error) {
 }
 
 type requestBody struct {
-	Model       string    `json:"model"`
-	MaxTokens   int       `json:"max_tokens"`
-	Temperature float64   `json:"temperature"`
-	Messages    []message `json:"messages"`
+	Model     string    `json:"model"`
+	MaxTokens int       `json:"max_tokens"`
+	Messages  []message `json:"messages"`
+	// Temperature is omitted entirely (not sent as 0), not adjustable.
+	// Confirmed against the live API (Sprint 5 M1): some models reject
+	// the request outright ("temperature is deprecated for this
+	// model") rather than accepting 0 as a value. RFC-0002's
+	// "temperature 0 for reproducibility" is unreachable for those
+	// models regardless — reproducibility stays a best-effort claim, now
+	// for a second reason beyond model-version drift (RFC-0002
+	// Trade-offs).
+	Temperature *float64 `json:"temperature,omitempty"`
 }
 
 type message struct {
@@ -102,16 +110,17 @@ type errorBody struct {
 	} `json:"error"`
 }
 
-// Complete implements engine.Provider. RFC-0002: temperature 0 for
-// reproducibility (a best-effort claim, not a guarantee — RFC-0002
-// Trade-offs). RFC-0003: respects ctx's deadline/cancellation, imposes
-// no default timeout of its own.
+// Complete implements engine.Provider. Does not send a temperature —
+// RFC-0002's "temperature 0 for reproducibility" turned out to be
+// unreachable against the live API for some models, which reject the
+// parameter outright rather than accepting 0 (Sprint 5 M1 finding; see
+// requestBody.Temperature). RFC-0003: respects ctx's deadline/
+// cancellation, imposes no default timeout of its own.
 func (p *Provider) Complete(ctx context.Context, prompt domain.Prompt) (domain.Completion, error) {
 	payload, err := json.Marshal(requestBody{
-		Model:       p.cfg.Model,
-		MaxTokens:   p.cfg.MaxTokens,
-		Temperature: 0,
-		Messages:    []message{{Role: "user", Content: prompt.Text}},
+		Model:     p.cfg.Model,
+		MaxTokens: p.cfg.MaxTokens,
+		Messages:  []message{{Role: "user", Content: prompt.Text}},
 	})
 	if err != nil {
 		return domain.Completion{}, &provider.Error{Kind: provider.ErrKindUnknown, Err: fmt.Errorf("claude: encode request: %w", err)}

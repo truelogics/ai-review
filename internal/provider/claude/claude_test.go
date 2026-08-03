@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,12 +43,20 @@ func TestNewReadsAPIKeyFromEnvironment(t *testing.T) {
 // rather than mocking it.
 func TestCompleteSendsExpectedRequestAndParsesResponse(t *testing.T) {
 	var gotBody requestBody
+	var gotRaw map[string]any
 	var gotHeaders http.Header
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotHeaders = r.Header
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("server: read request body: %v", err)
+		}
+		if err := json.Unmarshal(raw, &gotBody); err != nil {
 			t.Fatalf("server: decode request body: %v", err)
+		}
+		if err := json.Unmarshal(raw, &gotRaw); err != nil {
+			t.Fatalf("server: decode request body as map: %v", err)
 		}
 		resp := responseBody{Content: []contentBlock{{Type: "text", Text: `{"findings":[]}`}}}
 		resp.Usage.InputTokens = 42
@@ -72,8 +81,11 @@ func TestCompleteSendsExpectedRequestAndParsesResponse(t *testing.T) {
 	if completion.Usage.InputTokens != 42 || completion.Usage.OutputTokens != 7 {
 		t.Errorf("completion.Usage = %+v, want {42 7}", completion.Usage)
 	}
-	if gotBody.Temperature != 0 {
-		t.Errorf("request Temperature = %v, want 0 (RFC-0002: reproducibility)", gotBody.Temperature)
+	if gotBody.Temperature != nil {
+		t.Errorf("request Temperature = %v, want nil (omitted)", *gotBody.Temperature)
+	}
+	if _, present := gotRaw["temperature"]; present {
+		t.Error("request JSON contains a \"temperature\" key — Sprint 5 M1 found some models reject the request outright when it's present at all, even as 0")
 	}
 	if len(gotBody.Messages) != 1 || gotBody.Messages[0].Content != "review this diff" {
 		t.Errorf("request Messages = %+v, want the Prompt text as the one user message", gotBody.Messages)

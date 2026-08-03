@@ -41,6 +41,30 @@ func TestFormatRendersSummaryConfidenceSuggestionsQuestions(t *testing.T) {
 	}
 }
 
+func TestFormatRendersCategory(t *testing.T) {
+	review := domain.Review{Findings: []domain.Finding{
+		{Severity: domain.SeverityError, Category: domain.CategorySecurity, File: "a.go", Line: 1, Message: "m"},
+	}}
+	out, err := New().Format(context.Background(), review)
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	if !strings.Contains(string(out), "**Category:** security") {
+		t.Errorf("Format output = %q, want a Category line", out)
+	}
+}
+
+func TestFormatOmitsCategoryWhenNotReported(t *testing.T) {
+	review := domain.Review{Findings: []domain.Finding{{Severity: domain.SeverityInfo, File: "a.go", Line: 1, Message: "m"}}}
+	out, err := New().Format(context.Background(), review)
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	if strings.Contains(string(out), "Category") {
+		t.Errorf("Format output = %q, want no Category line when the Provider didn't report one", out)
+	}
+}
+
 func TestFormatOmitsConfidenceWhenNotReported(t *testing.T) {
 	review := domain.Review{Findings: []domain.Finding{{Severity: domain.SeverityInfo, File: "a.go", Line: 1, Message: "m"}}}
 	out, err := New().Format(context.Background(), review)
