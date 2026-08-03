@@ -1,7 +1,10 @@
 // Package promptbuilder implements engine.PromptBuilder: flattens a
 // memory.ContextPackage plus a Diff into priority-ordered context
-// objects (RFC-0002), then assembles a provider-agnostic Prompt asking
-// for structured JSON output.
+// objects (RFC-0002), then assembles a provider-agnostic Prompt from
+// independent, individually testable sections (Sprint 4 Milestone 2) —
+// System, Role, Repository Context, Architecture & Documentation,
+// Engineering Rules, Related ADRs/PRs/Issues, Diff, Output Schema —
+// instead of one hand-assembled blob of string concatenation.
 package promptbuilder
 
 import (
@@ -21,6 +24,14 @@ import (
 // budget (RFC-0002: "the diff is never trimmed").
 const DefaultBudget = 8000
 
+const (
+	labelArchitecture = "Architecture & Documentation"
+	labelRules        = "Engineering Rules"
+	labelADRs         = "Related ADRs"
+	labelPRs          = "Related PRs"
+	labelIssues       = "Related Issues"
+)
+
 // item is one flattened, priority-ranked piece of context.
 type item struct {
 	Label   string
@@ -29,7 +40,7 @@ type item struct {
 	Score   float64
 	// Priority: higher trims later. Sourced from RFC-0002's table,
 	// collapsed to what memory.ContextPackage actually exposes — see
-	// Build's doc comment for the discovered gap this reflects.
+	// flatten's doc comment for the discovered gap this reflects.
 	Priority int
 }
 
@@ -44,7 +55,110 @@ func New() *Builder {
 	return &Builder{}
 }
 
-// Build implements engine.PromptBuilder.
+// Build implements engine.PromptBuilder: trims flattened context to
+// budget, then renders each section independently and joins the
+// non-empty ones in a fixed order. Empty sections are omitted entirely
+// — unlike Formatter's terminal output (which shows "(none indexed
+// yet)" for a human's benefit, RFC-0002), a prompt has no reason to
+// spend tokens telling a model a section is empty.
+func (b *Builder) Build(ctx context.Context, pkg memory.ContextPackage, diff domain.Diff) (domain.Prompt, error) {
+	kept := trim(flatten(pkg), b.budget())
+	byLabel := groupByLabel(kept)
+
+	sections := []string{
+		buildSystem(),
+		buildRole(),
+		buildRepositoryContext(diff),
+		buildContextSection(labelArchitecture, byLabel[labelArchitecture]),
+		buildContextSection(labelRules, byLabel[labelRules]),
+		buildContextSection(labelADRs, byLabel[labelADRs]),
+		buildContextSection(labelPRs, byLabel[labelPRs]),
+		buildContextSection(labelIssues, byLabel[labelIssues]),
+		buildDiffSection(diff),
+		buildOutputSchema(),
+	}
+
+	var nonEmpty []string
+	for _, s := range sections {
+		if s != "" {
+			nonEmpty = append(nonEmpty, s)
+		}
+	}
+
+	return domain.Prompt{Text: strings.Join(nonEmpty, "\n\n")}, nil
+}
+
+func (b *Builder) budget() int {
+	if b.Budget > 0 {
+		return b.Budget
+	}
+	return DefaultBudget
+}
+
+// buildSystem is the non-negotiable behavioral contract: grounding and
+// output format. Independent of Role (the persona) so either can change
+// without the other.
+func buildSystem() string {
+	return "System:\n" +
+		"You are an AI engineering reviewer. Ground every finding in the " +
+		"context and diff provided below. Never invent a file path, a " +
+		"reference, or a line number that isn't present in what you were " +
+		"given. Respond only with JSON matching the Output Schema section " +
+		"below — no prose outside it."
+}
+
+// buildRole is the persona, separate from System's behavioral rules so
+// tone/emphasis can be tuned without touching the grounding contract.
+func buildRole() string {
+	return "Role:\n" +
+		"You are acting as a senior software engineer performing a code " +
+		"review. Prioritize correctness, architectural consistency, and " +
+		"this repository's own documented rules over generic style " +
+		"preferences."
+}
+
+// buildRepositoryContext gives the model a quick overview of what
+// changed before the full diff — just the file list; no repo name or
+// remote is available at this stage of the pipeline (PromptBuilder.Build
+// only receives a ContextPackage and a Diff, not a memory.Repository).
+func buildRepositoryContext(diff domain.Diff) string {
+	paths := diff.Paths()
+	if len(paths) == 0 {
+		return ""
+	}
+	return "Repository Context:\nFiles changed in this review: " + strings.Join(paths, ", ")
+}
+
+// buildContextSection renders one labeled group of context items, or ""
+// if the group is empty after trimming.
+func buildContextSection(label string, items []item) string {
+	if len(items) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s:\n", label)
+	for _, it := range items {
+		fmt.Fprintf(&b, "- %s (score %.2f): %s\n", it.Path, it.Score, it.Snippet)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// buildDiffSection is never trimmed and never empty when Build is
+// called at all (Reviewer short-circuits on an empty Diff — RFC-0002).
+func buildDiffSection(diff domain.Diff) string {
+	return "Diff:\n" + diff.Patch
+}
+
+// buildOutputSchema is independent of every other section: it defines
+// the wire contract Validator parses, not anything about this review's
+// content.
+func buildOutputSchema() string {
+	return "Output Schema:\n" +
+		"Respond with JSON only, matching this schema:\n" +
+		`{"findings":[{"severity":"error|warning|info","category":"architecture|security|style|correctness","file":"...","line":0,"message":"...","suggestion":"...","references":[{"path":"...","score":0.0}]}]}`
+}
+
+// flatten turns a ContextPackage into priority-ranked items.
 //
 // RFC-0002's priority table names six tiers (Architecture 100, Rules
 // 95, Related ADRs 90, Related PRs 75, Documentation 60, README 20).
@@ -58,54 +172,6 @@ func New() *Builder {
 // this implementation collapses RelevantFiles to one tier (60) and
 // leaves the Architecture/README distinction as a gap for a future
 // pkg/memory RFC amendment, not something faked here.
-func (b *Builder) Build(ctx context.Context, pkg memory.ContextPackage, diff domain.Diff) (domain.Prompt, error) {
-	items := flatten(pkg)
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Priority > items[j].Priority })
-
-	budget := b.Budget
-	if budget <= 0 {
-		budget = DefaultBudget
-	}
-
-	var kept []item
-	spent := 0
-	for _, it := range items {
-		cost := len(it.Snippet) + len(it.Path)
-		if spent+cost > budget {
-			continue // drop this item; lower-priority items are already sorted after it
-		}
-		kept = append(kept, it)
-		spent += cost
-	}
-
-	var b2 strings.Builder
-	b2.WriteString("You are reviewing a code change. Use the context below to ground your findings in this repository's real architecture, decisions, and rules. Do not invent file paths or citations.\n\n")
-	b2.WriteString("Respond with JSON only, matching this schema:\n")
-	b2.WriteString(`{"findings":[{"severity":"error|warning|info","category":"architecture|security|style|correctness","file":"...","line":0,"message":"...","suggestion":"...","references":[{"path":"...","score":0.0}]}]}`)
-	b2.WriteString("\n\n")
-
-	byLabel := map[string][]item{}
-	var labelOrder []string
-	for _, it := range kept {
-		if _, seen := byLabel[it.Label]; !seen {
-			labelOrder = append(labelOrder, it.Label)
-		}
-		byLabel[it.Label] = append(byLabel[it.Label], it)
-	}
-	for _, label := range labelOrder {
-		fmt.Fprintf(&b2, "%s:\n", label)
-		for _, it := range byLabel[label] {
-			fmt.Fprintf(&b2, "  %s (score %.2f): %s\n", it.Path, it.Score, it.Snippet)
-		}
-		b2.WriteString("\n")
-	}
-
-	b2.WriteString("Diff:\n")
-	b2.WriteString(diff.Patch)
-
-	return domain.Prompt{Text: b2.String()}, nil
-}
-
 func flatten(pkg memory.ContextPackage) []item {
 	var items []item
 	add := func(label string, priority int, files []memory.FileContext) {
@@ -113,10 +179,37 @@ func flatten(pkg memory.ContextPackage) []item {
 			items = append(items, item{Label: label, Path: f.Path, Snippet: f.Snippet, Score: f.Score, Priority: priority})
 		}
 	}
-	add("Rules", 95, pkg.Rules)
-	add("Related ADRs", 90, pkg.ADRs)
-	add("Related PRs", 75, pkg.RelatedPRs)
-	add("Related Issues", 75, pkg.RelatedIssues)
-	add("Relevant Files", 60, pkg.RelevantFiles)
+	add(labelRules, 95, pkg.Rules)
+	add(labelADRs, 90, pkg.ADRs)
+	add(labelPRs, 75, pkg.RelatedPRs)
+	add(labelIssues, 75, pkg.RelatedIssues)
+	add(labelArchitecture, 60, pkg.RelevantFiles)
 	return items
+}
+
+// trim sorts items by descending priority and keeps items until budget
+// is spent — lower-priority items are dropped individually, never a
+// whole label's group at once (RFC-0002).
+func trim(items []item, budget int) []item {
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Priority > items[j].Priority })
+
+	var kept []item
+	spent := 0
+	for _, it := range items {
+		cost := len(it.Snippet) + len(it.Path)
+		if spent+cost > budget {
+			continue
+		}
+		kept = append(kept, it)
+		spent += cost
+	}
+	return kept
+}
+
+func groupByLabel(items []item) map[string][]item {
+	byLabel := map[string][]item{}
+	for _, it := range items {
+		byLabel[it.Label] = append(byLabel[it.Label], it)
+	}
+	return byLabel
 }
