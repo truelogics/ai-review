@@ -1,9 +1,6 @@
 // Command review is the CLI frontend for the Engineering Review Engine
 // — v1 supports exactly one invocation, `review .` (RFC-0001 Section
-// 4's smallest-possible-MVP framing). This is the FakeProvider
-// milestone (RFC-0002 Rollout step 0): the Provider here is
-// deterministic, not a real LLM, proving the pipeline's contracts
-// before any real-provider variability enters the picture.
+// 4's smallest-possible-MVP framing).
 package main
 
 import (
@@ -13,11 +10,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/truelogics/ai-memory/pkg/memory"
 	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/ai-review/internal/engine"
 	"github.com/truelogics/ai-review/internal/formatter/markdown"
 	"github.com/truelogics/ai-review/internal/promptbuilder"
+	"github.com/truelogics/ai-review/internal/provider"
+	"github.com/truelogics/ai-review/internal/provider/claude"
 	"github.com/truelogics/ai-review/internal/provider/fake"
 	"github.com/truelogics/ai-review/internal/reviewer"
 	"github.com/truelogics/ai-review/internal/target"
@@ -33,6 +34,16 @@ const (
 	exitNotIndexed      = 3
 	exitProviderFailure = 4
 )
+
+// fakeProviderOptIn is the explicit, unmistakable way to select
+// FakeProvider (RFC-0003) — never a silent fallback when no real
+// credential is configured.
+const fakeProviderOptIn = "REVIEW_FAKE_PROVIDER"
+
+// providerTimeout bounds the one network call in the pipeline
+// (RFC-0002/0003: a Provider implementation imposes no default timeout
+// of its own — the caller sets one).
+const providerTimeout = 2 * time.Minute
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -67,6 +78,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitNotIndexed
 	}
 
+	p, err := selectProvider()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitSystemError
+	}
+
 	m, err := memory.Open(dir)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -79,21 +96,43 @@ func run(args []string, stdout, stderr io.Writer) int {
 		TaskBuilder:    taskbuilder.New(),
 		Memory:         m,
 		PromptBuilder:  promptbuilder.New(),
-		Provider:       fake.New(),
+		Provider:       p,
 		Validator:      validator.New(),
 		Formatter:      markdown.New(),
 	}
 
-	session, err := rv.Review(context.Background(), domain.WorkingTreeTarget{})
+	ctx, cancel := context.WithTimeout(context.Background(), providerTimeout)
+	defer cancel()
+
+	session, err := rv.Review(ctx, domain.WorkingTreeTarget{})
 	if errors.Is(err, reviewer.ErrNothingToReview) {
 		fmt.Fprintln(stdout, "nothing to review")
 		return exitOK
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		if provider.IsProviderError(err) {
+			return exitProviderFailure
+		}
 		return exitSystemError
 	}
 
 	stdout.Write(session.Output)
 	return exitOK
+}
+
+// selectProvider implements RFC-0003's resolved decision: no silent
+// fallback to FakeProvider. Either REVIEW_FAKE_PROVIDER explicitly opts
+// into it, or a real credential is required — review . fails clearly
+// rather than quietly producing a fake review that looks real.
+func selectProvider() (engine.Provider, error) {
+	if os.Getenv(fakeProviderOptIn) != "" {
+		return fake.New(), nil
+	}
+
+	p, err := claude.New(claude.Config{})
+	if err != nil {
+		return nil, fmt.Errorf("no provider configured: %w (or set %s=1 for the deterministic fake provider)", err, fakeProviderOptIn)
+	}
+	return provider.WithRetry(p), nil
 }

@@ -76,6 +76,7 @@ func indexWorkspace(t *testing.T, dir string) {
 // Memory -> PromptBuilder -> Provider -> Validator -> Formatter) without
 // a real LLM.
 func TestReviewEndToEnd(t *testing.T) {
+	t.Setenv(fakeProviderOptIn, "1") // RFC-0003: no silent fallback, opt in explicitly
 	dir := t.TempDir()
 	writeFile(t, dir, "README.md", "# Demo\n\nOriginal content about authentication.\n")
 	initRepo(t, dir)
@@ -123,9 +124,38 @@ func TestReviewNotIndexed(t *testing.T) {
 	}
 }
 
+// TestReviewNoProviderConfigured exercises RFC-0003's resolved decision:
+// no silent fallback to FakeProvider. Without a real credential and
+// without the explicit opt-in, review . must fail clearly rather than
+// quietly producing a fake review that looks real.
+func TestReviewNoProviderConfigured(t *testing.T) {
+	t.Setenv(fakeProviderOptIn, "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+
+	dir := t.TempDir()
+	writeFile(t, dir, "README.md", "# Demo\n\nOriginal content.\n")
+	initRepo(t, dir)
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-q", "-m", "initial")
+	writeFile(t, dir, "README.md", "# Demo\n\nUpdated content.\n")
+
+	indexWorkspace(t, dir)
+	chdir(t, dir)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"."}, &stdout, &stderr)
+	if code != exitSystemError {
+		t.Fatalf("run() exit code = %d, want %d (stderr: %s)", code, exitSystemError, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "no provider configured") {
+		t.Errorf("stderr = %q, want it to say no provider is configured", stderr.String())
+	}
+}
+
 // TestReviewNothingToReview exercises RFC-0002's empty-diff
 // short-circuit: no AI Memory or Provider call, exit 0.
 func TestReviewNothingToReview(t *testing.T) {
+	t.Setenv(fakeProviderOptIn, "1")
 	dir := t.TempDir()
 	writeFile(t, dir, "README.md", "# Demo\n")
 	initRepo(t, dir)

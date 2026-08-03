@@ -25,3 +25,4 @@ of — and more often than — the Product RFC above them.
 |-----|-------|--------|
 | [0001](0001-engineering-review-engine.md) | Engineering Review Engine (Product RFC) | draft |
 | [0002](0002-review-pipeline.md) | Review Pipeline (Implementation RFC) | draft |
+| [0003](0003-provider-abstraction.md) | Provider Abstraction (Implementation RFC) | draft |

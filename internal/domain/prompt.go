@@ -11,5 +11,15 @@ type Prompt struct {
 // matching Validator's Finding[] schema, but not yet trusted until
 // Validator checks it.
 type Completion struct {
-	Text string
+	Text  string
+	Usage Usage
+}
+
+// Usage is token accounting for one Provider.Complete call —
+// observational only (RFC-0003): no budget enforcement, just enough to
+// answer "what did this review cost" from a ReviewSession later. Zero
+// value for a Provider implementation that doesn't report usage.
+type Usage struct {
+	InputTokens  int
+	OutputTokens int
 }

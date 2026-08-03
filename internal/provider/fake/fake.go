@@ -27,5 +27,8 @@ const fixedCompletion = `{"findings":[{"severity":"warning","category":"style","
 
 // Complete implements engine.Provider.
 func (p *Provider) Complete(ctx context.Context, prompt domain.Prompt) (domain.Completion, error) {
-	return domain.Completion{Text: fixedCompletion}, nil
+	return domain.Completion{
+		Text:  fixedCompletion,
+		Usage: domain.Usage{InputTokens: len(prompt.Text) / 4, OutputTokens: len(fixedCompletion) / 4},
+	}, nil
 }
