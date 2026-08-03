@@ -131,6 +131,16 @@ description is available in a later frontend (Section 12, RFC-0001),
 `TaskBuilder` can be handed it and use it verbatim — still no synthesis
 step, just a different, still-deterministic input.
 
+**Amended (Sprint 4 Milestone 5, dogfooding):** a file-list-only
+`Description` was confirmed too weak a retrieval query in practice (see
+Trade-offs & risks). `TaskBuilder` now appends a second, still fully
+deterministic signal: distinctive identifiers extracted from the diff's
+own added/removed lines (not context lines, not file-header lines),
+deduplicated and sorted alphabetically so the same patch always yields
+the same tokens, capped at 40 to bound query size on a large diff. Still
+no Provider call, still the same output for the same input — the fix
+adds a second deterministic source, it doesn't relax reproducibility.
+
 ### AI Memory: assumed already indexed, not indexed on demand
 
 `review .` calls `pkg/memory.Context(ctx, task)` against a workspace
@@ -284,11 +294,22 @@ here.
 
 ## Trade-offs & risks
 
-- **A deterministic file-list description is a weaker AI Memory query
-  than a well-written natural-language summary would be.** Accepted for
-  v1 in exchange for reproducibility and no second Provider call — a
-  real trade-off, not a free simplification, and worth revisiting once
-  real reviews expose whether retrieval quality actually suffers for it.
+- **A deterministic file-list description was a weaker AI Memory query
+  than a well-written natural-language summary would be — confirmed, not
+  just theorized.** Dogfooding (Sprint 4 Milestone 5) ran the exact
+  file-path-only `Description` this RFC originally specified against
+  three real repositories (`ai-memory`, `ai-review`, `engineering`), each
+  with a real diff that contradicted a real, indexed decision. Three for
+  three, the file-path query missed the document a grounded review
+  needed; a natural-language query about the same change found it
+  immediately (`rfcs/0004-public-sdk.md` at 0.80, `rfcs/0003-provider-
+  abstraction.md` at 0.80, `KERNEL_POLICY.md` present at all vs. not).
+  Resolved without giving up reproducibility or adding a second Provider
+  call: `TaskBuilder` now also extracts distinctive identifiers from the
+  diff's own changed lines (deterministic — same patch, same tokens,
+  every time) and appends them to `Description`. Re-running the same
+  three cases with the fix reproduced the natural-language query's
+  results. See `internal/taskbuilder`'s `extractMentions`.
 - **No index-on-demand means a forgotten `eng sync` is a hard failure,
   not a slower-but-correct review.** Accepted: legible failure over
   silent, variable-latency correctness.
