@@ -100,10 +100,10 @@ of staying frontend-agnostic.
 Developer
    │
    ▼
-runs `review .`
+runs `review .`                 (a WorkingTreeTarget, by default)
    │
    ▼
-Git diff collected            (local, no network)
+ReviewTargetProvider resolves it (ReviewTarget -> Diff — see Section 8)
    │
    ▼
 TaskBuilder normalizes it       (Diff -> ReviewTask — see Section 8)
@@ -118,7 +118,7 @@ Prompt created                 (Context Package -> structured prompt)
 Provider called                (the one network call in the pipeline)
    │
    ▼
-Structured findings            (typed, not prose)
+Findings validated              (Validator checks References — Section 8)
    │
    ▼
 Markdown report                 (rendered, shown to the developer)
@@ -154,12 +154,16 @@ Dependencies, explicitly:
 - The engine does **not** depend on GitHub, CI, or any hosted service.
   It depends on a local git repository and a local (or already-synced)
   AI Memory workspace.
+- Git (or, later, a hosted version-control API) is only ever touched
+  behind `ReviewTargetProvider` (Section 8) — `Reviewer` itself never
+  imports a git library or calls a host API directly. The engine should
+  never need to "know Git" to review a change.
 
 ## 7. Review Pipeline
 
-The stage-by-stage flow — Diff Reader, Task Builder, AI Memory, Context
-Package, Prompt Builder, Provider, Structured Findings, Formatter — is
-specified in [`docs/PIPELINE.md`](../docs/PIPELINE.md) and not
+The stage-by-stage flow — Resolve Target, Diff Reader, Task Builder, AI
+Memory, Context Package, Prompt Builder, Provider, Validate, Formatter —
+is specified in [`docs/PIPELINE.md`](../docs/PIPELINE.md) and not
 duplicated here. This RFC constrains what that pipeline is allowed to
 depend on (Section 6) and what it must produce (Sections 8-9); how it's
 staged internally is `PIPELINE.md`'s subject, and is expected to evolve
@@ -173,21 +177,37 @@ GitHub App, VS Code extension, CI check) is built entirely in terms of
 these:
 
 ```go
-// TaskBuilder normalizes a review source into a ReviewTask — the one
-// shape every stage downstream depends on. v1's only source is a local
-// git diff; a PR, a commit, a branch, a release, or an architecture-
-// level review (Section 12) each become a new TaskBuilder
-// implementation feeding the same ReviewTask, not a new pipeline stage
-// or a change to Reviewer.
+// ReviewTarget describes *what* to review — not how to get its diff.
+// TaskBuilder and everything downstream only ever sees the Diff a
+// ReviewTargetProvider resolves it into; nothing past that point knows
+// which kind of target produced it, or which version-control system (if
+// any) was involved. Concrete kinds are in Section 9.
+type ReviewTarget interface{}
+
+// ReviewTargetProvider resolves a ReviewTarget into a Diff. Git is one
+// implementation; a GitHub/GitLab/Bitbucket-backed provider (needed once
+// PullRequestTarget means more than a marker type) is another. This is
+// the one seam where the engine could depend on a specific
+// version-control system — and the reason it never has to: Reviewer
+// depends on this interface, never on git or a host API directly.
+type ReviewTargetProvider interface {
+    Resolve(ctx context.Context, target ReviewTarget) (Diff, error)
+}
+
+// TaskBuilder normalizes a Diff into a ReviewTask — the one shape every
+// stage downstream depends on, regardless of which ReviewTarget or
+// ReviewTargetProvider produced the Diff.
 type TaskBuilder interface {
     Build(ctx context.Context, diff Diff) (ReviewTask, error)
 }
 
-// Reviewer runs one review end to end: takes a task describing what
-// changed, returns a Review. The engine's single entry point — a
+// Reviewer runs one review end to end, from a ReviewTarget to a
+// finished ReviewSession: resolving it, building the task, loading
+// context, building the prompt, calling the Provider, validating the
+// result, and formatting it. The engine's single entry point — a
 // frontend calls this and nothing beneath it.
 type Reviewer interface {
-    Review(ctx context.Context, task ReviewTask) (Review, error)
+    Review(ctx context.Context, target ReviewTarget) (ReviewSession, error)
 }
 
 // Provider is one LLM backend. Claude, GPT, Gemini, and Ollama are all
@@ -197,12 +217,21 @@ type Provider interface {
 }
 
 // PromptBuilder turns a Context Package into a Provider-ready Prompt —
-// owns section structure and token-budget trimming (PIPELINE.md,
-// Prompt Builder stage). Swappable independently of Provider: changing
-// how a prompt is built shouldn't require changing which model answers
-// it, or vice versa.
+// owns section structure and token-budget trimming (RFC-0002). Swappable
+// independently of Provider: changing how a prompt is built shouldn't
+// require changing which model answers it, or vice versa.
 type PromptBuilder interface {
     Build(ctx context.Context, pkg ContextPackage, diff Diff) (Prompt, error)
+}
+
+// Validator checks a Provider's raw Completion against what AI Memory
+// and the diff actually contained, before it becomes a trusted Review —
+// today, that every Finding.Reference points at a real path (RFC-0002's
+// anti-hallucination layer). Later checks (line numbers, rule ids) are
+// new logic inside a Validator implementation, not changes to Provider
+// or Formatter.
+type Validator interface {
+    Validate(ctx context.Context, raw Completion, pkg ContextPackage, diff Diff) (Review, error)
 }
 
 // Formatter renders a Review into one output shape. v1 ships exactly
@@ -216,27 +245,55 @@ type Formatter interface {
 
 Nothing else is public. A frontend does not construct a `Prompt` by
 hand, does not call a `Provider` directly, does not build a `ReviewTask`
-by hand either, and does not know how `Reviewer` gets its
-`ContextPackage` — exactly the discipline `pkg/memory` established for
-AI Memory itself (`engineering/KERNEL_POLICY.md`).
+or a `ReviewTarget` by hand either, and does not know how `Reviewer`
+gets its `ContextPackage` — exactly the discipline `pkg/memory`
+established for AI Memory itself (`engineering/KERNEL_POLICY.md`).
 
 ## 9. Data Model
 
 Structures only — no methods, no logic, no persistence:
 
 ```go
-// ReviewTask is TaskBuilder's output and Reviewer's input — a diff plus
-// enough identity to build an AI Memory task string from it. The one
-// shape every future review source (PR, commit, branch, release,
-// architecture review) normalizes into.
+// ReviewTarget describes what to review. A marker interface; each
+// concrete kind below implements it. v1's Reviewer only ever receives a
+// WorkingTreeTarget (review .'s default — RFC-0002); the rest are
+// defined now so the seam in Section 8 is real, not speculative, without
+// committing to building them in v1.
+type WorkingTreeTarget struct{}              // review .
+type CommitTarget struct{ Ref string }       // review --commit HEAD~1
+type BranchTarget struct{ Name string }      // review --branch feature/auth
+type PullRequestTarget struct{ ID string }   // review --pr 123
+type RangeTarget struct{ Base, Head string } // review --range main...HEAD
+
+// ReviewSession is one review run end to end — every intermediate
+// artifact Reviewer produces, attached to one object: what was asked
+// for, what was found, and everything in between. Exists so a run can be
+// traced, logged, measured, and replayed, not just handed back as a
+// final answer.
+type ReviewSession struct {
+    Target           ReviewTarget
+    Diff             Diff
+    Task             ReviewTask
+    Context          ContextPackage
+    Prompt           Prompt
+    ProviderResponse Completion
+    Review           Review
+    Output           []byte
+}
+
+// ReviewTask is TaskBuilder's output — a diff plus enough identity to
+// build an AI Memory task string from it. The one shape AI Memory and
+// PromptBuilder depend on, regardless of which ReviewTarget produced
+// the underlying Diff.
 type ReviewTask struct {
     Diff        Diff
     Description string // optional — a PR title/body, if one exists
 }
 
-// Review is Reviewer's output: every Finding, plus what was actually
-// reviewed and reproducibility metadata (so re-running the same task
-// against the same indexed knowledge is checkable, not just claimed).
+// Review is what Validator produces and Formatter renders: every
+// Finding, plus what was actually reviewed and reproducibility metadata
+// (so re-running the same task against the same indexed knowledge is
+// checkable, not just claimed).
 type Review struct {
     Task     ReviewTask
     Findings []Finding
@@ -291,6 +348,15 @@ constructed and handed to `Reviewer`), not a code change to the engine
 itself. The same reasoning extends to `Formatter`: a second output
 shape is a second implementation, not a modification to the first.
 
+The same discipline applies to review sources and validation. Adding a
+new one — a GitHub-hosted PR, a GitLab merge request, a Bitbucket pull
+request — means writing one new `ReviewTargetProvider` implementation
+(and, where the source is genuinely new, a new `ReviewTarget` kind,
+Section 9). `Reviewer` and `TaskBuilder` depend on `Diff`, never on git
+or a host API directly, so neither changes. Likewise, a new anti-
+hallucination check (line numbers, rule ids) is new logic inside one
+`Validator` implementation, not a change to `Provider` or `Formatter`.
+
 ## 11. Risks
 
 - **Prompt quality.** A poorly structured prompt degrades every
@@ -323,10 +389,12 @@ shape is a second implementation, not a modification to the first.
 
 Later versions, not implementation tasks for this one:
 
-- Additional `TaskBuilder` implementations: reviewing a PR, a commit, a
-  branch, a release, or an architecture document each become a new
-  source feeding the same `ReviewTask` — Section 8's seam exists
-  specifically so none of these require a change to `Reviewer`.
+- Additional `ReviewTarget` kinds already named in Section 9
+  (`CommitTarget`, `BranchTarget`, `PullRequestTarget`, `RangeTarget`)
+  and the `ReviewTargetProvider` implementations that resolve them
+  (starting with a GitHub-backed one, once `PullRequestTarget` needs
+  more than a host-agnostic diff) — Section 8's seam exists specifically
+  so none of these require a change to `Reviewer` or `TaskBuilder`.
 - Additional frontends over the same `Reviewer`: a GitHub App (posting
   Findings as PR comments), a CI check, a VS Code/Cursor extension —
   each a new caller of `Reviewer`, none requiring this RFC to change.
@@ -369,5 +437,21 @@ reading every section:
   no Checks API. The engine takes a diff, produces findings; nothing
   about posting them anywhere exists yet.
 - Exactly one frontend command in v1: `review .`. No `review pr`,
-  `review commit`, or `review github` — those are `TaskBuilder`
-  extensions for a version that isn't this one.
+  `review commit`, or `review github` — those are future `ReviewTarget`
+  kinds (see Version 0.2), not v1 requirements.
+
+**Version 0.2 (amended during RFC-0002 review)**
+
+- Diff collection is no longer hardcoded to one strategy: `ReviewTarget`
+  describes what to review, `ReviewTargetProvider` resolves it into a
+  `Diff`. `Reviewer` never touches git (or any host API) directly —
+  Git is the first `ReviewTargetProvider` implementation, not a
+  dependency of the engine itself.
+- `ReviewSession` is the runtime's unit of tracing, logging, metrics,
+  and replay — every artifact a review produces (target, diff, task,
+  context, prompt, provider response, validated review, output) attached
+  to one object, not scattered across function returns.
+- `Validator` is a dedicated stage between `Provider` and `Formatter`,
+  not inline logic inside either — the anti-hallucination check
+  (`Reference.Path` must exist) lives here, and so will every check
+  added after it.

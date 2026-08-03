@@ -24,3 +24,4 @@ of — and more often than — the Product RFC above them.
 | RFC | Title | Status |
 |-----|-------|--------|
 | [0001](0001-engineering-review-engine.md) | Engineering Review Engine (Product RFC) | draft |
+| [0002](0002-review-pipeline.md) | Review Pipeline (Implementation RFC) | draft |

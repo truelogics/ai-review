@@ -10,11 +10,12 @@ last_reviewed: 2026-08-03
 
 > Design only — nothing here is implemented. Answers one question: how
 > does a review flow through the system, end to end? Companion to
-> [`ARCHITECTURE.md`](../ARCHITECTURE.md) and
-> [`KERNEL_REQUIREMENTS.md`](../KERNEL_REQUIREMENTS.md), which this
-> document refines now that AI Memory Sprint 3 shipped `pkg/memory` — the
-> facade `ARCHITECTURE.md` wrote around as a gap is now real (see AI
-> Memory's `docs/sdk/GO_SDK.md`, RFC-0004).
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), [`KERNEL_REQUIREMENTS.md`](../KERNEL_REQUIREMENTS.md),
+> and [`rfcs/0001-engineering-review-engine.md`](../rfcs/0001-engineering-review-engine.md) /
+> [`rfcs/0002-review-pipeline.md`](../rfcs/0002-review-pipeline.md), which
+> this document is kept in sync with. Updated for RFC-0001's Version 0.2
+> amendment (`ReviewTarget`/`ReviewTargetProvider` replace a hardcoded
+> diff strategy; `Validator` becomes its own stage).
 
 ## The flow
 
@@ -22,10 +23,13 @@ last_reviewed: 2026-08-03
 Developer
    │
    ▼
-Git Diff              which files changed, and how (git, not GitHub)
+ReviewTarget            what to review — WorkingTree, Commit, Branch, PR, Range (RFC-0001 §9)
    │
    ▼
-Task Builder           diff -> one AI Memory query (or several)
+ReviewTargetProvider     resolves the target into a Diff — git today, a host API later
+   │
+   ▼
+Task Builder            diff -> one AI Memory query (or several)
    │
    ▼
 AI Memory              pkg/memory.Context(ctx, task) — the kernel
@@ -43,17 +47,20 @@ Provider                Claude, GPT, Gemini, Ollama — swappable
 Structured Findings     typed data: severity, file, line, message — not prose
    │
    ▼
+Validator                checks each Reference against a real ContextPackage/diff path
+   │
+   ▼
 Formatter               Findings -> Markdown (v1's only output shape)
    │
    ▼
 Developer
 ```
 
-Ten stages, but only one of them talks to a network before the LLM call:
-none. Diff Reader, Task Builder, and Formatter are pure, local, and
-deterministic; AI Memory is a Go function call in-process
-(`ARCHITECTURE.md`'s "why a library, not a server" still holds); Provider
-is the only stage that leaves the machine.
+Twelve stages, but only one of them talks to a network before the LLM
+call: none. `ReviewTargetProvider`, Task Builder, Validator, and
+Formatter are pure, local, and deterministic; AI Memory is a Go function
+call in-process (`ARCHITECTURE.md`'s "why a library, not a server" still
+holds); Provider is the only stage that leaves the machine.
 
 ## Naming, reconciled with `ARCHITECTURE.md`
 
@@ -65,23 +72,30 @@ this one:
 
 | This document      | `ARCHITECTURE.md`   | Same stage? |
 |---------------------|----------------------|-------------|
-| Diff Reader          | Diff Reader          | yes |
+| ReviewTarget + ReviewTargetProvider | Diff Reader | yes — split in two and named as public contracts (RFC-0001 §8, Version 0.2): `ARCHITECTURE.md`'s single "Diff Reader" hardcoded one strategy; this replaces it with a resolvable target plus the component that resolves it |
 | Task Builder         | Context Requester    | yes — renamed: it builds a `task` string, AI Memory's actual input shape (`pkg/memory.Context(ctx, task string)`), not an abstract "request" |
 | AI Memory            | AI Memory            | yes — now a real call, `pkg/memory.Context`, not a placeholder |
 | Context Package      | Context Package      | yes — now has a concrete shape: `memory.ContextPackage`, plus the diff |
 | Prompt Builder       | Prompt Builder       | yes |
 | Provider             | LLM                  | yes — renamed to name the abstraction, not one implementation |
-| Structured Findings + Formatter | Review    | split in two — see below |
+| Structured Findings + Validator + Formatter | Review | split in three — see below |
 
 ## Stages
 
-### Diff Reader
+### ReviewTarget & ReviewTargetProvider
 
-Takes a git ref range (`main...HEAD`, or a single commit for local,
-uncommitted-diff review) and returns changed files and their diffs. Pure
-git — `git diff --name-status` plus `git diff` for hunks. No GitHub API
-call; a PR is "a diff between two refs" at this stage, matching
-`VISION.md`'s non-goals and `ARCHITECTURE.md`'s original reasoning.
+`ReviewTarget` describes *what* to review (`WorkingTree`, `Commit`,
+`Branch`, `PullRequest`, `Range` — RFC-0001 §9); `ReviewTargetProvider`
+resolves one into a `Diff` (RFC-0001 §8). v1's only target is
+`WorkingTreeTarget`, resolved by a git-backed provider that diffs the
+working tree against the merge-base with the default branch (RFC-0002)
+— pure git, `git diff --name-status` plus `git diff` for hunks, no
+GitHub API call. The point of splitting this into two contracts instead
+of one hardcoded "Diff Reader" stage: reviewing a PR, a commit, or a
+branch later means a new `ReviewTarget` kind and/or a new
+`ReviewTargetProvider` implementation (a GitHub-backed one, eventually),
+never a change to anything downstream — including `Reviewer` itself,
+which never imports a git library or calls a host API directly.
 
 ### Task Builder
 
@@ -143,9 +157,19 @@ answered on this repo's side rather than the kernel's). This is the split
 `ARCHITECTURE.md`'s single "Review" stage didn't make explicit: the model
 never outputs the final rendering directly.
 
+### Validator
+
+Runs once, right after the Provider and before Formatter — its own
+stage, not logic folded into either neighbor (RFC-0001 §8, Version 0.2).
+v1's only check: every `Finding.Reference.Path` must match a real path
+in `ContextPackage` or the diff, or it's dropped from that `Finding`
+(the `Finding` itself is kept). The first concrete anti-hallucination
+layer; later checks (line numbers, rule ids) are new logic inside
+Validator, not changes to Provider or Formatter (RFC-0002).
+
 ### Formatter
 
-Structured Findings rendered into one shape. v1 renders Markdown only —
+Structured Findings, now validated, rendered into one shape. v1 renders Markdown only —
 a local file or stdout, per the CTO's own scoping (no GitHub PR
 comments, no Checks API, no auto-fixes in v1). The point of keeping
 Findings structured upstream is that a second renderer (GitHub PR
@@ -167,9 +191,13 @@ Unresolved by Sprint 3, still relevant to specific stages above:
 - **#4 — token-budget awareness & citable structure**: lives in Prompt
   Builder and Structured Findings respectively, as noted above, until a
   real need pushes some of it into AI Memory instead.
-- **#5 — diff-range input**: Diff Reader shells out to git directly for
-  now; still open whether `internal/collector/filesystem` should expose
-  this generically once a second consumer wants it too.
+- **#5 — diff-range input**: now addressed by `ReviewTarget`/
+  `ReviewTargetProvider` (RFC-0001 §8-9, RFC-0002) rather than left open
+  — a `RangeTarget` covers an arbitrary ref range once a
+  `ReviewTargetProvider` implementation resolves it; still not built in
+  v1 (`WorkingTreeTarget` is the only one that is), and still open
+  whether `internal/collector/filesystem` should expose range-diffing
+  generically for AI Memory's own use once a second consumer wants it.
 - **#6 — path-glob-scoped rule lookup**: Task Builder can only ask AI
   Memory to keyword-search Rules today, not "rules whose `applies_to`
   matches these changed paths." Real gap, not blocking a first version.
