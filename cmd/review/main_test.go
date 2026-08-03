@@ -97,7 +97,10 @@ func TestReviewEndToEnd(t *testing.T) {
 	}
 
 	out := stdout.String()
-	for _, want := range []string{"# Review", "## Summary", "## Findings", "Warning: README.md:1", "README.md (score 0.90)"} {
+	for _, want := range []string{
+		"# Review", "## Summary", "## Findings", "Warning: README.md:1", "README.md (score 0.90)",
+		"**Confidence:** High", "## Suggestions", "## Questions",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q; full output:\n%s", want, out)
 		}

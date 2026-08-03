@@ -291,12 +291,25 @@ type ReviewTask struct {
 }
 
 // Review is what Validator produces and Formatter renders: every
-// Finding, plus what was actually reviewed and reproducibility metadata
-// (so re-running the same task against the same indexed knowledge is
-// checkable, not just claimed).
+// Finding, plus a holistic view of the change Findings alone don't
+// capture (Version 0.3) — what was actually reviewed and
+// reproducibility metadata (so re-running the same task against the
+// same indexed knowledge is checkable, not just claimed).
 type Review struct {
     Task     ReviewTask
-    Findings []Finding
+    // Summary is one or two sentences on the change and this review's
+    // overall take — not a restatement of the Findings list, a human's
+    // first read before the details.
+    Summary     string
+    Findings    []Finding
+    // Suggestions are holistic recommendations not anchored to one
+    // file/line (e.g. "consider adding integration tests for this
+    // area") — distinct from a Finding, which is always located.
+    Suggestions []string
+    // Questions are things the reviewer isn't certain enough about to
+    // state as a Finding — open questions for the change's author, not
+    // a claim of a problem.
+    Questions   []string
 }
 
 // Finding is one reviewer comment — always typed, never bare prose.
@@ -306,6 +319,10 @@ type Finding struct {
     File       string
     Line       int
     Message    string
+    // Confidence is how sure the Provider is that this specific Finding
+    // is real and actionable (Version 0.3) — lives on Finding, not
+    // Review, because confidence varies per claim, not per review.
+    Confidence Confidence
     Suggestion string    // optional
     References []Reference
 }
@@ -320,6 +337,13 @@ type Category string
 // categories v1 actually needs; the type exists so Findings are
 // groupable without inventing an enum here that implementation will
 // immediately outgrow.
+
+type Confidence string
+// high | medium | low. Empty when a Provider doesn't report one, or
+// reports something Validator doesn't recognize — Formatter omits the
+// line entirely rather than fabricating a default (Version 0.3, same
+// discipline as Reference validation: don't state something wasn't
+// actually given).
 
 // Suggestion is not a separate type in v1 — Finding.Suggestion is a
 // plain string. A structured suggestion (a proposed diff, applicable
@@ -455,3 +479,23 @@ reading every section:
   not inline logic inside either — the anti-hallucination check
   (`Reference.Path` must exist) lives here, and so will every check
   added after it.
+
+**Version 0.3 (amended for Sprint 4 Milestone 3, "Review Schema")**
+
+- `Review` grows a holistic layer beyond its `Findings` list:
+  `Summary` (one/two sentences, the human's first read), `Suggestions`
+  (holistic recommendations not anchored to a file/line — distinct from
+  a `Finding`, which is always located), and `Questions` (things the
+  reviewer isn't certain enough about to state as a `Finding`).
+- `Finding` gains `Confidence` (high/medium/low). Placed on `Finding`,
+  not `Review`, deliberately: confidence is a property of one claim, not
+  of the review as a whole — a review can be highly confident about one
+  finding and speculative about another in the same run.
+- `Validator` now normalizes `Confidence` the same way it already
+  validates `Reference`: an unrecognized or missing value becomes empty,
+  never a fabricated default — `Formatter` omits the line rather than
+  inventing a confidence the Provider didn't actually state.
+- None of this changes `Formatter`, `Validator`, `PromptBuilder`, or
+  `Reviewer`'s signatures (Section 8, still frozen) — `Review` and
+  `Finding` are Section 9 supporting types, richer now, not a new
+  contract.

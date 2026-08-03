@@ -31,9 +31,17 @@ var severityTitle = map[domain.Severity]string{
 	domain.SeverityInfo:    "Info",
 }
 
+var confidenceTitle = map[domain.Confidence]string{
+	domain.ConfidenceHigh:   "High",
+	domain.ConfidenceMedium: "Medium",
+	domain.ConfidenceLow:    "Low",
+}
+
 // Format implements engine.Formatter: findings grouped by file, sorted
 // within each file by line, files ordered by their highest-severity
-// finding first (RFC-0002).
+// finding first (RFC-0002). Renders every field Review carries
+// (RFC-0001 Version 0.3) — Summary, per-Finding Confidence, Suggestions,
+// Questions — not just Findings.
 func (f *Formatter) Format(ctx context.Context, review domain.Review) ([]byte, error) {
 	var b strings.Builder
 	b.WriteString("# Review\n\n")
@@ -42,20 +50,25 @@ func (f *Formatter) Format(ctx context.Context, review domain.Review) ([]byte, e
 	for _, finding := range review.Findings {
 		counts[finding.Severity]++
 	}
-	fmt.Fprintf(&b, "## Summary\n\n%d finding(s): %d error, %d warning, %d info.\n\n",
+	b.WriteString("## Summary\n\n")
+	if review.Summary != "" {
+		fmt.Fprintf(&b, "%s\n\n", review.Summary)
+	}
+	fmt.Fprintf(&b, "%d finding(s): %d error, %d warning, %d info.\n\n",
 		len(review.Findings), counts[domain.SeverityError], counts[domain.SeverityWarning], counts[domain.SeverityInfo])
 
 	b.WriteString("## Findings\n\n")
 	if len(review.Findings) == 0 {
-		b.WriteString("No findings.\n")
-		return []byte(b.String()), nil
+		b.WriteString("No findings.\n\n")
 	}
-
 	for _, file := range orderedFiles(review.Findings) {
 		findings := byFile(review.Findings, file)
 		for _, finding := range findings {
 			fmt.Fprintf(&b, "### %s: %s:%d\n\n", severityTitle[finding.Severity], finding.File, finding.Line)
 			fmt.Fprintf(&b, "**Message:** %s\n\n", finding.Message)
+			if title, ok := confidenceTitle[finding.Confidence]; ok {
+				fmt.Fprintf(&b, "**Confidence:** %s\n\n", title)
+			}
 			if finding.Suggestion != "" {
 				fmt.Fprintf(&b, "**Suggestion:** %s\n\n", finding.Suggestion)
 			}
@@ -69,7 +82,23 @@ func (f *Formatter) Format(ctx context.Context, review domain.Review) ([]byte, e
 		}
 	}
 
-	return []byte(b.String()), nil
+	if len(review.Suggestions) > 0 {
+		b.WriteString("## Suggestions\n\n")
+		for _, s := range review.Suggestions {
+			fmt.Fprintf(&b, "- %s\n", s)
+		}
+		b.WriteString("\n")
+	}
+
+	if len(review.Questions) > 0 {
+		b.WriteString("## Questions\n\n")
+		for _, q := range review.Questions {
+			fmt.Fprintf(&b, "- %s\n", q)
+		}
+		b.WriteString("\n")
+	}
+
+	return []byte(strings.TrimRight(b.String(), "\n") + "\n"), nil
 }
 
 // orderedFiles returns each finding's File, deduplicated, ordered by

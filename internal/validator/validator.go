@@ -1,7 +1,9 @@
 // Package validator implements engine.Validator: the first
 // anti-hallucination layer (RFC-0002) — every Finding.Reference must
 // point at a path AI Memory or the diff actually returned, or it's
-// dropped.
+// dropped. Also normalizes Finding.Confidence (RFC-0001 Version 0.3):
+// an unrecognized or missing value becomes empty, never a fabricated
+// default.
 package validator
 
 import (
@@ -32,12 +34,22 @@ type rawFinding struct {
 	File       string         `json:"file"`
 	Line       int            `json:"line"`
 	Message    string         `json:"message"`
+	Confidence string         `json:"confidence"`
 	Suggestion string         `json:"suggestion"`
 	References []rawReference `json:"references"`
 }
 
 type rawPayload struct {
-	Findings []rawFinding `json:"findings"`
+	Summary     string       `json:"summary"`
+	Findings    []rawFinding `json:"findings"`
+	Suggestions []string     `json:"suggestions"`
+	Questions   []string     `json:"questions"`
+}
+
+var validConfidence = map[string]domain.Confidence{
+	"high":   domain.ConfidenceHigh,
+	"medium": domain.ConfidenceMedium,
+	"low":    domain.ConfidenceLow,
 }
 
 // Validate implements engine.Validator.
@@ -63,12 +75,18 @@ func (v *Validator) Validate(ctx context.Context, raw domain.Completion, pkg mem
 			File:       rf.File,
 			Line:       rf.Line,
 			Message:    rf.Message,
+			Confidence: validConfidence[rf.Confidence], // zero value ("") if unrecognized/missing
 			Suggestion: rf.Suggestion,
 			References: refs,
 		})
 	}
 
-	return domain.Review{Findings: findings}, nil
+	return domain.Review{
+		Summary:     payload.Summary,
+		Findings:    findings,
+		Suggestions: payload.Suggestions,
+		Questions:   payload.Questions,
+	}, nil
 }
 
 func realPaths(pkg memory.ContextPackage, diff domain.Diff) map[string]bool {

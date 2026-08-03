@@ -24,6 +24,18 @@ const (
 	CategoryCorrectness  Category = "correctness"
 )
 
+// Confidence is how sure a Provider is that a specific Finding is real
+// and actionable (RFC-0001 Version 0.3). Empty when a Provider doesn't
+// report one, or reports something Validator doesn't recognize —
+// Formatter omits the line rather than fabricating a default.
+type Confidence string
+
+const (
+	ConfidenceHigh   Confidence = "high"
+	ConfidenceMedium Confidence = "medium"
+	ConfidenceLow    Confidence = "low"
+)
+
 // Reference points a Finding back at whatever AI Memory result or diff
 // file justified it — Validator's anti-hallucination check keeps only
 // References that match a real path.
@@ -39,6 +51,7 @@ type Finding struct {
 	File       string
 	Line       int
 	Message    string
+	Confidence Confidence
 	Suggestion string
 	References []Reference
 }
@@ -50,8 +63,20 @@ type ReviewTask struct {
 	Description string
 }
 
-// Review is what Validator produces and Formatter renders.
+// Review is what Validator produces and Formatter renders — Findings
+// plus a holistic layer they don't capture on their own (RFC-0001
+// Version 0.3).
 type Review struct {
-	Task     ReviewTask
+	Task ReviewTask
+	// Summary is one or two sentences on the change and this review's
+	// overall take — a human's first read, not a restatement of
+	// Findings.
+	Summary  string
 	Findings []Finding
+	// Suggestions are holistic recommendations not anchored to one
+	// file/line — distinct from a Finding, which is always located.
+	Suggestions []string
+	// Questions are things the reviewer isn't certain enough about to
+	// state as a Finding — open questions for the change's author.
+	Questions []string
 }

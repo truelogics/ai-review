@@ -151,11 +151,15 @@ func buildDiffSection(diff domain.Diff) string {
 
 // buildOutputSchema is independent of every other section: it defines
 // the wire contract Validator parses, not anything about this review's
-// content.
+// content. Matches domain.Review (RFC-0001 Version 0.3): a top-level
+// summary/suggestions/questions alongside findings, each finding
+// carrying its own confidence — not fabricated by Validator if omitted.
 func buildOutputSchema() string {
 	return "Output Schema:\n" +
 		"Respond with JSON only, matching this schema:\n" +
-		`{"findings":[{"severity":"error|warning|info","category":"architecture|security|style|correctness","file":"...","line":0,"message":"...","suggestion":"...","references":[{"path":"...","score":0.0}]}]}`
+		`{"summary":"...","findings":[{"severity":"error|warning|info","category":"architecture|security|style|correctness","file":"...","line":0,"message":"...","confidence":"high|medium|low","suggestion":"...","references":[{"path":"...","score":0.0}]}],"suggestions":["..."],"questions":["..."]}` +
+		"\n\n" +
+		"summary is one or two sentences on the change overall. suggestions are holistic recommendations not tied to a specific file/line. questions are things you are not certain enough about to state as a finding. Omit confidence, suggestions, or questions rather than guessing when you are not sure."
 }
 
 // flatten turns a ContextPackage into priority-ranked items.
