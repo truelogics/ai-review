@@ -69,7 +69,7 @@ func TestBuildDiffSectionIncludesFullPatch(t *testing.T) {
 
 func TestBuildOutputSchemaMatchesValidatorsExpectations(t *testing.T) {
 	got := buildOutputSchema()
-	for _, want := range []string{"findings", "severity", "references"} {
+	for _, want := range []string{"findings", "severity", "references", "evidence"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("buildOutputSchema() = %q, want it to mention %q", got, want)
 		}

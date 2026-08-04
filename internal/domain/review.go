@@ -64,6 +64,36 @@ type Reference struct {
 	Score float64
 }
 
+// Evidence grounds a Finding in a specific, checkable passage — the
+// difference between "the reviewer says so" and "here is the exact text
+// that says so" (Sprint 6 Milestone 2, the Evidence Engine). Validator
+// only keeps an Evidence entry once it has verified Excerpt actually
+// appears in the content AI Memory returned for Document; it never
+// passes a Provider's claim through unverified.
+type Evidence struct {
+	// Document is the path Excerpt was found in — always a real
+	// memory.ContextPackage path, never a diff-only path (the diff
+	// itself needs no separate evidence layer; Evidence exists to prove
+	// a claim about retrieved knowledge, not about the change itself).
+	Document string
+	// Section names the heading Excerpt falls under. Always empty
+	// today: memory.ContextPackage exposes no heading/section data for
+	// Validator to verify this against, so no implementation here
+	// invents one — see KERNEL_REQUIREMENTS.md's Evidence Engine
+	// section. The field stays so a future ContextPackage that does
+	// expose it needs no shape change here.
+	Section string
+	// Excerpt is the exact text Validator confirmed is present in
+	// Document's retrieved content — never a paraphrase.
+	Excerpt string
+	// Confidence reflects how strong Validator's match was (High: exact
+	// containment; Medium: a looser but still verified containment) —
+	// Validator's own judgment, not a Provider's self-report, since a
+	// Provider has no way to know whether its excerpt is genuinely
+	// present versus merely plausible.
+	Confidence Confidence
+}
+
 // Finding is one reviewer comment — always typed, never bare prose.
 type Finding struct {
 	Severity   Severity
@@ -74,6 +104,7 @@ type Finding struct {
 	Confidence Confidence
 	Suggestion string
 	References []Reference
+	Evidence   []Evidence
 }
 
 // ReviewTask is TaskBuilder's output — a diff plus enough identity to

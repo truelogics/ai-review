@@ -157,9 +157,10 @@ func buildDiffSection(diff domain.Diff) string {
 func buildOutputSchema() string {
 	return "Output Schema:\n" +
 		"Respond with JSON only, matching this schema:\n" +
-		`{"summary":"...","findings":[{"severity":"error|warning|info","category":"architecture|security|style|correctness","file":"...","line":0,"message":"...","confidence":"high|medium|low","suggestion":"...","references":[{"path":"...","score":0.0}]}],"suggestions":["..."],"questions":["..."]}` +
+		`{"summary":"...","findings":[{"severity":"error|warning|info","category":"architecture|security|style|correctness","file":"...","line":0,"message":"...","confidence":"high|medium|low","suggestion":"...","references":[{"path":"...","score":0.0}],"evidence":[{"document":"...","excerpt":"..."}]}],"suggestions":["..."],"questions":["..."]}` +
 		"\n\n" +
-		"summary is one or two sentences on the change overall. suggestions are holistic recommendations not tied to a specific file/line. questions are things you are not certain enough about to state as a finding. Omit confidence, suggestions, or questions rather than guessing when you are not sure."
+		"summary is one or two sentences on the change overall. suggestions are holistic recommendations not tied to a specific file/line. questions are things you are not certain enough about to state as a finding. Omit confidence, suggestions, or questions rather than guessing when you are not sure. " +
+		"evidence backs a finding with an exact quote: document must be one of the paths shown above (in Architecture & Documentation, Engineering Rules, Related ADRs, Related PRs, or Related Issues), and excerpt must be copied verbatim from that path's text shown above — never paraphrased, never invented. Omit evidence (an empty array) when no shown text directly supports the finding."
 }
 
 // flatten turns a ContextPackage into priority-ranked items.

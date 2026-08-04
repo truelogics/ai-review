@@ -65,6 +65,59 @@ func TestFormatOmitsCategoryWhenNotReported(t *testing.T) {
 	}
 }
 
+func TestFormatRendersEvidence(t *testing.T) {
+	review := domain.Review{Findings: []domain.Finding{
+		{
+			Severity: domain.SeverityWarning, File: "a.go", Line: 1, Message: "m",
+			Evidence: []domain.Evidence{
+				{Document: "ARCHITECTURE.md", Excerpt: "cmd packages must never import internal packages.", Confidence: domain.ConfidenceHigh},
+			},
+		},
+	}}
+	out, err := New().Format(context.Background(), review)
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	got := string(out)
+	for _, want := range []string{
+		"**Evidence:**",
+		"Document: ARCHITECTURE.md",
+		`Excerpt: "cmd packages must never import internal packages."`,
+		"Confidence: High",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Format output missing %q; full output:\n%s", want, got)
+		}
+	}
+}
+
+func TestFormatRendersEvidenceSectionWhenPresent(t *testing.T) {
+	review := domain.Review{Findings: []domain.Finding{
+		{
+			Severity: domain.SeverityWarning, File: "a.go", Line: 1, Message: "m",
+			Evidence: []domain.Evidence{{Document: "ARCHITECTURE.md", Section: "Layering", Excerpt: "e"}},
+		},
+	}}
+	out, err := New().Format(context.Background(), review)
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	if !strings.Contains(string(out), "Section: Layering") {
+		t.Errorf("Format output = %q, want a Section line when present", out)
+	}
+}
+
+func TestFormatOmitsEvidenceWhenNotReported(t *testing.T) {
+	review := domain.Review{Findings: []domain.Finding{{Severity: domain.SeverityInfo, File: "a.go", Line: 1, Message: "m"}}}
+	out, err := New().Format(context.Background(), review)
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	if strings.Contains(string(out), "Evidence") {
+		t.Errorf("Format output = %q, want no Evidence section when the Provider reported none", out)
+	}
+}
+
 func TestFormatOmitsConfidenceWhenNotReported(t *testing.T) {
 	review := domain.Review{Findings: []domain.Finding{{Severity: domain.SeverityInfo, File: "a.go", Line: 1, Message: "m"}}}
 	out, err := New().Format(context.Background(), review)

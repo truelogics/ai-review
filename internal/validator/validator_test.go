@@ -2,6 +2,7 @@ package validator
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/truelogics/ai-memory/pkg/memory"
@@ -78,6 +79,126 @@ func TestValidatePassesThroughSummarySuggestionsQuestions(t *testing.T) {
 	}
 	if len(review.Questions) != 1 || review.Questions[0] != "was this intentional?" {
 		t.Errorf("Questions = %+v, want [\"was this intentional?\"]", review.Questions)
+	}
+}
+
+func TestValidateKeepsEvidenceWhenExcerptIsContainedInSnippet(t *testing.T) {
+	raw := domain.Completion{Text: `{"findings":[{"severity":"warning","file":"a.go","line":1,"message":"m",
+		"evidence":[{"document":"ARCHITECTURE.md","excerpt":"must never import internal packages"}]}]}`}
+	pkg := memory.ContextPackage{RelevantFiles: []memory.FileContext{
+		{Path: "ARCHITECTURE.md", Snippet: "...cmd packages **must never import internal** packages, full stop..."},
+	}}
+
+	review, err := New().Validate(context.Background(), raw, pkg, domain.Diff{})
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	ev := review.Findings[0].Evidence
+	if len(ev) != 1 {
+		t.Fatalf("Evidence = %+v, want exactly 1 kept", ev)
+	}
+	if ev[0].Document != "ARCHITECTURE.md" {
+		t.Errorf("Evidence[0].Document = %q, want %q", ev[0].Document, "ARCHITECTURE.md")
+	}
+	if ev[0].Excerpt != "must never import internal packages" {
+		t.Errorf("Evidence[0].Excerpt = %q, want the Provider's verbatim excerpt preserved", ev[0].Excerpt)
+	}
+	if ev[0].Confidence != domain.ConfidenceHigh {
+		t.Errorf("Evidence[0].Confidence = %q, want %q (excerpt contained in the longer snippet)", ev[0].Confidence, domain.ConfidenceHigh)
+	}
+	if ev[0].Section != "" {
+		t.Errorf("Evidence[0].Section = %q, want empty — ContextPackage exposes no heading data to verify a Section against", ev[0].Section)
+	}
+}
+
+// TestValidateStripsFTS5MarkupFromDisplayedExcerpt exercises a real
+// pattern found while dogfooding against the live Anthropic API: a
+// Provider quotes PromptBuilder's Snippet verbatim, including FTS5's own
+// "**highlight**" markup — Validator still verifies the match (which
+// normalizes markup away) but must not surface raw asterisks in the
+// Excerpt a human reads.
+func TestValidateStripsFTS5MarkupFromDisplayedExcerpt(t *testing.T) {
+	raw := domain.Completion{Text: `{"findings":[{"severity":"error","file":"a.go","line":1,"message":"m",
+		"evidence":[{"document":"ARCHITECTURE.md","excerpt":"This **module** is layered as cmd -> pkg -> **internal**."}]}]}`}
+	pkg := memory.ContextPackage{RelevantFiles: []memory.FileContext{
+		{Path: "ARCHITECTURE.md", Snippet: "This **module** is layered as cmd -> pkg -> **internal**."},
+	}}
+
+	review, err := New().Validate(context.Background(), raw, pkg, domain.Diff{})
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(review.Findings[0].Evidence) != 1 {
+		t.Fatalf("Evidence = %+v, want exactly 1 kept", review.Findings[0].Evidence)
+	}
+	got := review.Findings[0].Evidence[0].Excerpt
+	if strings.Contains(got, "**") {
+		t.Errorf("Excerpt = %q, want FTS5's \"**\" highlight markup stripped for display", got)
+	}
+	if want := "This module is layered as cmd -> pkg -> internal."; got != want {
+		t.Errorf("Excerpt = %q, want %q", got, want)
+	}
+}
+
+func TestValidateKeepsEvidenceAsMediumWhenSnippetIsContainedInExcerpt(t *testing.T) {
+	raw := domain.Completion{Text: `{"findings":[{"severity":"warning","file":"a.go","line":1,"message":"m",
+		"evidence":[{"document":"ARCHITECTURE.md","excerpt":"the full sentence around must never import internal is longer than the snippet"}]}]}`}
+	pkg := memory.ContextPackage{RelevantFiles: []memory.FileContext{
+		{Path: "ARCHITECTURE.md", Snippet: "must never import internal"},
+	}}
+
+	review, err := New().Validate(context.Background(), raw, pkg, domain.Diff{})
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(review.Findings[0].Evidence) != 1 {
+		t.Fatalf("Evidence = %+v, want exactly 1 kept", review.Findings[0].Evidence)
+	}
+	if got := review.Findings[0].Evidence[0].Confidence; got != domain.ConfidenceMedium {
+		t.Errorf("Confidence = %q, want %q (snippet contained in the broader excerpt)", got, domain.ConfidenceMedium)
+	}
+}
+
+func TestValidateDropsEvidenceForUnknownDocument(t *testing.T) {
+	raw := domain.Completion{Text: `{"findings":[{"severity":"warning","file":"a.go","line":1,"message":"m",
+		"evidence":[{"document":"nonexistent.md","excerpt":"anything"}]}]}`}
+
+	review, err := New().Validate(context.Background(), raw, memory.ContextPackage{}, domain.Diff{})
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(review.Findings[0].Evidence) != 0 {
+		t.Errorf("Evidence = %+v, want dropped — nonexistent.md was never retrieved", review.Findings[0].Evidence)
+	}
+}
+
+func TestValidateDropsEvidenceWhenExcerptDoesNotMatchSnippet(t *testing.T) {
+	raw := domain.Completion{Text: `{"findings":[{"severity":"warning","file":"a.go","line":1,"message":"m",
+		"evidence":[{"document":"ARCHITECTURE.md","excerpt":"this sentence was never actually in the document"}]}]}`}
+	pkg := memory.ContextPackage{RelevantFiles: []memory.FileContext{
+		{Path: "ARCHITECTURE.md", Snippet: "completely unrelated content about something else"},
+	}}
+
+	review, err := New().Validate(context.Background(), raw, pkg, domain.Diff{})
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(review.Findings[0].Evidence) != 0 {
+		t.Errorf("Evidence = %+v, want dropped — excerpt doesn't appear in the retrieved snippet", review.Findings[0].Evidence)
+	}
+}
+
+func TestValidateDropsEvidenceForDiffOnlyPath(t *testing.T) {
+	raw := domain.Completion{Text: `{"findings":[{"severity":"warning","file":"a.go","line":1,"message":"m",
+		"evidence":[{"document":"a.go","excerpt":"anything"}]}]}`}
+	diff := domain.Diff{Files: []domain.FileChange{{Path: "a.go", Status: "modified"}}}
+
+	review, err := New().Validate(context.Background(), raw, memory.ContextPackage{}, diff)
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(review.Findings[0].Evidence) != 0 {
+		t.Errorf("Evidence = %+v, want dropped — diff-only paths carry no retrieved Snippet to verify against", review.Findings[0].Evidence)
 	}
 }
 

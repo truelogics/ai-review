@@ -3,7 +3,7 @@ doc: KERNEL_REQUIREMENTS
 audience: [human, agent]
 status: draft
 owner: ai-review
-last_reviewed: 2026-08-02
+last_reviewed: 2026-08-04
 ---
 
 # Kernel Requirements
@@ -176,6 +176,93 @@ missing capability so much as an undecided semantic worth deciding
 deliberately rather than by accident of whatever happens to be checked
 out when indexing runs.
 
+## Discovered building the Evidence Engine (Sprint 6 Milestone 2)
+
+Milestone 2 upgraded Findings from bare file-path References to
+verified Evidence — a Finding can now cite an exact excerpt Validator
+confirmed is actually present in what AI Memory returned, not just a
+path that happens to exist (see `internal/validator/validator.go`'s
+`matchEvidence`/`snippetsByPath`). Building this against the *current*
+`pkg/memory` SDK, with no kernel changes, surfaced two real limitations
+— not assumed, felt directly while implementing and then confirmed
+against the live Anthropic API (`review-benchmarks/repository-knowledge/
+architecture/bypassing-layering`, 2026-08-04).
+
+### 14. `ContextPackage` exposes no section/heading data, so Evidence can never cite one
+
+**What AI Review attempted:** populate `domain.Evidence.Section` (e.g.
+"Layering") alongside each verified excerpt, so a citation reads
+"ARCHITECTURE.md, Layering section" instead of just "ARCHITECTURE.md."
+
+**Why the current SDK can't support it:** `internal/chunker.Chunker`
+already computes this — every `domain.Chunk` carries a `Heading` field,
+and it survives all the way to `internal/search.Search`'s
+`kernel.SearchResult.Chunk.Heading` (confirmed by reading
+`internal/storage/sqlite/search.go` and `internal/search/search.go`).
+It is discarded at exactly one point: `pkg/memory/convert.go`'s
+`toFileContexts`, which builds a `FileContext{Path, Score, Snippet}`
+from a `kernel.SearchResult` and never reads `.Chunk` at all. The data
+already exists in the kernel; it simply never crosses the `pkg/memory`
+boundary. Because of this, AI Review's Evidence Engine never asks a
+Provider for a Section (see `internal/promptbuilder`'s Output Schema) —
+the model is never shown heading data in the first place, so accepting
+one from it would be inviting a plausible-sounding fabrication, not
+grounding. `domain.Evidence.Section` exists as a field today but Validator
+never populates it — see its doc comment.
+
+**Smallest kernel capability that would solve it:** add `Heading string`
+to `pkg/memory.FileContext` and set it from `r.Chunk.Heading` in
+`toFileContexts` — no new retrieval logic, no schema change, just
+stopping the drop of data the kernel already has.
+
+**Why this is a reusable kernel feature, not an AI Review-specific one:**
+any consumer building a citation ("per ADR-0003, section X") needs the
+same thing. This is what makes retrieved knowledge citable at the
+sub-document level at all — a generically useful, retrieval-shaped
+capability, not something specific to how AI Review renders a Finding.
+
+### 15. `ContextPackage`'s `Snippet` is a short, truncated FTS5 highlight, not the source content
+
+**What AI Review attempted:** verify a Provider-claimed excerpt against
+the actual retrieved document text, to decide whether to keep or drop an
+Evidence entry (RFC-0002's anti-hallucination discipline, extended to
+excerpts).
+
+**Why the current SDK can't support it well:** the only text
+`memory.FileContext` exposes is `Snippet`, built by
+`internal/storage/sqlite/search.go`'s
+`snippet(chunks_fts, 0, '**', '**', '...', 12)` — SQLite FTS5's snippet
+function, deliberately short (12 tokens) and wrapped in `**`/`...`
+markup meant for a terminal, not for exact-text verification. Two
+concrete effects observed dogfooding against the live API:
+(a) a Provider naturally echoes the markup back verbatim when quoting
+what it was shown, so Validator's match check has to normalize `**`/`...`
+away on both sides before comparing (`normalizeForMatch`), and the kept
+Excerpt has to be re-cleaned for display (`cleanExcerpt`) — real,
+observed noise from treating a search-result artifact as if it were
+source text; (b) the excerpt itself is often cut off mid-sentence (the
+live run's kept evidence ends "`Code under \`cmd/\` may...`" — genuinely
+truncated, not abbreviated by AI Review), and the model correctly said so
+in the Review's own Questions section. A true excerpt that falls just
+outside FTS5's 12-token window around the match would fail verification
+and get silently dropped — a false negative in the anti-hallucination
+check, not a true one.
+
+**Smallest kernel capability that would solve it:** expose the
+underlying chunk's full `Content` (already on `domain.Chunk`, already
+retrieved to produce the FTS5 snippet in the first place) via
+`pkg/memory.FileContext`, alongside or instead of the truncated
+`Snippet` — e.g. a `Content string` field a consumer can verify
+substring claims against directly, with `Snippet` kept as-is for
+terminal display.
+
+**Why this is a reusable kernel feature, not an AI Review-specific one:**
+"can a consumer trust that a quoted excerpt is real" is a property of
+the retrieval API's shape, not of any one consumer's review logic —
+any programmatic consumer of `pkg/memory.Context` doing its own
+verification (evidence, citations, fact-checking) hits the same wall
+at the same layer.
+
 ## Summary: what this means for AI Memory's next milestones
 
 Per the standing rule — "does this make AI Review better?" — items 1-3
@@ -185,3 +272,14 @@ Items 6-13 are real, but only become urgent once a first version of AI
 Review is running against real PRs and these limits are actually felt,
 not just anticipated — which is the entire point of building this repo's
 documentation before its code.
+
+Items 14-15 are the first two items in this document that were
+discovered by actually building a feature against the real SDK (Sprint
+6 Milestone 2), rather than by reading AI Memory's code in the abstract
+— exactly the "consumer-driven, not assumed" discipline this document
+exists to enforce. Neither blocks the Evidence Engine from working
+today (both degrade gracefully: no Section is ever shown rather than a
+fabricated one; Excerpts that fail verification are dropped rather than
+shown unverified) — they're recorded here as candidates for AI Memory's
+next milestone once this pattern repeats, not implemented around, and
+not requested as a kernel change yet.

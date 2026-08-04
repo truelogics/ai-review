@@ -98,6 +98,35 @@ func TestCompleteSendsExpectedRequestAndParsesResponse(t *testing.T) {
 	}
 }
 
+// TestFindingSchemaRequestsEvidence locks in Sprint 6 Milestone 2's
+// output contract: every finding's schema must ask for an evidence
+// array shaped {document, excerpt} — Validator (internal/validator)
+// decodes exactly this shape into rawFinding.Evidence.
+func TestFindingSchemaRequestsEvidence(t *testing.T) {
+	findingProps := findingSchema["properties"].(map[string]any)["findings"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	evidence, ok := findingProps["evidence"].(map[string]any)
+	if !ok {
+		t.Fatal("findingSchema: findings[].evidence not defined")
+	}
+	items := evidence["items"].(map[string]any)
+	props := items["properties"].(map[string]any)
+	for _, want := range []string{"document", "excerpt"} {
+		if _, ok := props[want]; !ok {
+			t.Errorf("findingSchema: findings[].evidence[].%s not defined", want)
+		}
+	}
+	topRequired := findingSchema["properties"].(map[string]any)["findings"].(map[string]any)["items"].(map[string]any)["required"].([]string)
+	found := false
+	for _, r := range topRequired {
+		if r == "evidence" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error(`findingSchema: findings[].required does not include "evidence"`)
+	}
+}
+
 func TestCompleteClassifiesRateLimitAsRetryable(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)

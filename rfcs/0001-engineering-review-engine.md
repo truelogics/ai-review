@@ -325,6 +325,12 @@ type Finding struct {
     Confidence Confidence
     Suggestion string    // optional
     References []Reference
+    // Evidence backs a Finding with a Validator-checked excerpt, not
+    // just a path (Version 0.4, the Evidence Engine) — additive to
+    // References, not a replacement: References is still the plain
+    // anti-hallucination path check; Evidence is the stricter, checked
+    // quote layered on top, present only when Validator could verify one.
+    Evidence []Evidence
 }
 
 type Severity string
@@ -356,6 +362,24 @@ type Confidence string
 type Reference struct {
     Path  string  // the ADR, rule, or doc this finding cites
     Score float64 // AI Memory's own relevance score, carried through
+}
+
+// Evidence grounds a Finding in a specific, checkable passage (Version
+// 0.4, the Evidence Engine) — the difference between "the reviewer says
+// so" and "here is the exact text that says so." Validator only ever
+// keeps an Evidence entry once it has verified Excerpt is actually
+// present in what AI Memory returned for Document — never a Provider's
+// unverified claim.
+type Evidence struct {
+    Document   string     // a real memory.ContextPackage path, never a diff-only path
+    // Section names the heading Excerpt falls under. Always empty in
+    // v1: memory.ContextPackage exposes no heading data to verify this
+    // against (KERNEL_REQUIREMENTS.md #14) — the field exists so a
+    // richer ContextPackage needs no shape change here, not because
+    // anything populates it today.
+    Section    string
+    Excerpt    string     // verified verbatim text, never a paraphrase
+    Confidence Confidence // Validator's own judgment of match strength, not the Provider's self-report
 }
 ```
 
@@ -499,3 +523,23 @@ reading every section:
   `Reviewer`'s signatures (Section 8, still frozen) — `Review` and
   `Finding` are Section 9 supporting types, richer now, not a new
   contract.
+
+**Version 0.4 (amended for Sprint 6 Milestone 2, "Evidence Engine")**
+
+- `Finding` gains `Evidence` — a list of Validator-verified excerpts,
+  additive to `References`, not a replacement for it. `References`
+  remains the plain "does this path exist" check; `Evidence` is a
+  stricter layer that also verifies the *quoted text* is genuinely
+  present in what AI Memory returned.
+- Verification, and the confidence assigned to a kept `Evidence` entry,
+  is entirely `Validator`'s judgment — never the Provider's self-report.
+  A Provider has no way to know whether its own quote is genuinely
+  present versus merely plausible; only `Validator`, checking against
+  the actual retrieved content, can say that.
+- `Evidence.Section` is defined but never populated in v1: the current
+  `memory.ContextPackage` (RFC-0004) exposes no heading/section data for
+  `Validator` to verify one against. Recorded as a candidate kernel
+  capability, not built around — see `ai-review/KERNEL_REQUIREMENTS.md`
+  #14-15.
+- No change to `Formatter`, `Validator`, `PromptBuilder`, or `Reviewer`'s
+  signatures (Section 8, still frozen) — same discipline as Version 0.3.

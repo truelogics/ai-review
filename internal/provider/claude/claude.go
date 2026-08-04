@@ -132,8 +132,28 @@ var findingSchema = map[string]any{
 							"additionalProperties": false,
 						},
 					},
+					// evidence asks for document+excerpt only — never
+					// section or confidence, both of which Validator
+					// alone determines (Sprint 6 Milestone 2): section
+					// because nothing in the prompt gives the model
+					// heading data to quote in the first place, and
+					// confidence because "is this excerpt genuinely
+					// present" isn't something the model can self-report,
+					// only something Validator can verify.
+					"evidence": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"document": map[string]any{"type": "string"},
+								"excerpt":  map[string]any{"type": "string"},
+							},
+							"required":             []string{"document", "excerpt"},
+							"additionalProperties": false,
+						},
+					},
 				},
-				"required":             []string{"severity", "category", "file", "line", "message", "confidence", "suggestion", "references"},
+				"required":             []string{"severity", "category", "file", "line", "message", "confidence", "suggestion", "references", "evidence"},
 				"additionalProperties": false,
 			},
 		},

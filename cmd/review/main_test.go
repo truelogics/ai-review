@@ -108,6 +108,9 @@ func TestReviewEndToEnd(t *testing.T) {
 	if strings.Contains(out, "DOES_NOT_EXIST") {
 		t.Errorf("output = %q, want Validator to drop the fake/invalid reference", out)
 	}
+	if strings.Contains(out, "**Evidence:**") {
+		t.Errorf("output = %q, want no Evidence section — FakeProvider reports none (Sprint 6 Milestone 2: only verified evidence is ever shown)", out)
+	}
 }
 
 // TestReviewNotIndexed exercises RFC-0002's structured exit code 3 and

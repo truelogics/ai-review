@@ -3,7 +3,7 @@ doc: PIPELINE
 audience: [human, agent]
 status: draft
 owner: ai-review
-last_reviewed: 2026-08-03
+last_reviewed: 2026-08-04
 ---
 
 # Pipeline
@@ -47,7 +47,8 @@ Provider                Claude, GPT, Gemini, Ollama — swappable
 Structured Findings     typed data: severity, file, line, message — not prose
    │
    ▼
-Validator                checks each Reference against a real ContextPackage/diff path
+Validator                checks each Reference against a real ContextPackage/diff path,
+                         and each Evidence excerpt against what ContextPackage returned
    │
    ▼
 Formatter               Findings -> Markdown (v1's only output shape)
@@ -161,11 +162,22 @@ never outputs the final rendering directly.
 
 Runs once, right after the Provider and before Formatter — its own
 stage, not logic folded into either neighbor (RFC-0001 §8, Version 0.2).
-v1's only check: every `Finding.Reference.Path` must match a real path
-in `ContextPackage` or the diff, or it's dropped from that `Finding`
-(the `Finding` itself is kept). The first concrete anti-hallucination
-layer; later checks (line numbers, rule ids) are new logic inside
-Validator, not changes to Provider or Formatter (RFC-0002).
+v1's checks: every `Finding.Reference.Path` must match a real path in
+`ContextPackage` or the diff, or it's dropped from that `Finding` (the
+`Finding` itself is kept); and (Version 0.4, the Evidence Engine, Sprint
+6 Milestone 2) every `Finding.Evidence.Excerpt` must actually appear in
+the `Snippet` `ContextPackage` returned for its `Document`, verified by
+normalizing away the FTS5 highlight markup (`**`, `...`) both sides
+carry — an excerpt that doesn't match is dropped the same way an
+unverifiable `Reference` is. `Evidence.Confidence` is Validator's own
+judgment of match strength (exact containment vs. looser containment),
+never the Provider's self-report — a Provider can't know whether its
+own quote is genuine, only Validator, checking against what was actually
+retrieved, can say that. `Evidence.Section` is never populated: nothing
+in `ContextPackage` gives Validator heading data to verify one against
+(`KERNEL_REQUIREMENTS.md` #14). These are the first concrete
+anti-hallucination layers; later checks (line numbers, rule ids) are new
+logic inside Validator, not changes to Provider or Formatter (RFC-0002).
 
 ### Formatter
 

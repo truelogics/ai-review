@@ -230,6 +230,13 @@ inside `Formatter`) is what lets later checks — a `Finding.Line` that
 doesn't exist in the diff's hunks, a `Category` outside the known set, a
 cited rule id that isn't real — get added as more logic inside
 `Validator`, without `Provider` or `Formatter` ever needing to change.
+Sprint 6 Milestone 2 (the Evidence Engine) is the first of these:
+`Validator` now also checks each `Finding.Evidence.Excerpt` against the
+`Snippet` text `ContextPackage` actually returned for `Evidence.Document`
+— an excerpt that doesn't match is dropped, exactly like an unverifiable
+`Reference` (see RFC-0001 Version 0.4). No change to `Validator`'s
+signature; the exact matching logic lives in `internal/validator`, not
+in this RFC.
 
 ### Formatter: the v1 Markdown shape
 

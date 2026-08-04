@@ -75,6 +75,20 @@ func (f *Formatter) Format(ctx context.Context, review domain.Review) ([]byte, e
 			if finding.Suggestion != "" {
 				fmt.Fprintf(&b, "**Suggestion:** %s\n\n", finding.Suggestion)
 			}
+			if len(finding.Evidence) > 0 {
+				b.WriteString("**Evidence:**\n\n")
+				for _, ev := range finding.Evidence {
+					fmt.Fprintf(&b, "- Document: %s\n", ev.Document)
+					if ev.Section != "" {
+						fmt.Fprintf(&b, "  Section: %s\n", ev.Section)
+					}
+					fmt.Fprintf(&b, "  Excerpt: %q\n", ev.Excerpt)
+					if title, ok := confidenceTitle[ev.Confidence]; ok {
+						fmt.Fprintf(&b, "  Confidence: %s\n", title)
+					}
+				}
+				b.WriteString("\n")
+			}
 			if len(finding.References) > 0 {
 				b.WriteString("**References:**\n")
 				for _, ref := range finding.References {
