@@ -75,6 +75,26 @@ more repos into one workspace) — but there's no documented pattern for
 "attach the standard engineering knowledge base to any arbitrary target
 repo," and the facade in #2 needs to make this easy, not just possible.
 
+**Correction (Sprint 6 Milestone 3):** "already technically supports
+this" was wrong, and this document had it wrong because it was written
+by reading AI Memory's design rather than running it. `eng --help` lists
+`add` under "Planned, not yet implemented", and `pkg/memory` exposes no
+equivalent. There is today **no way at all** — CLI or SDK — to put a
+target repository and `engineering/` into one workspace.
+
+The consequence is not theoretical. Every dogfooding run in Milestone 3
+returned `Rules: 0` and `ADRs: 0`, including the run against the
+`engineering` repository itself, because a review sees exactly one
+repository: its own. AI Review's entire Category B premise — grounding a
+review of some application repo in the org-wide rulebook — is
+unreachable today, and `review-benchmarks`' Category B cases can only be
+evaluated by placing the rules *inside* each case's own `repository/`
+fixture, which is not how a real repository is laid out.
+
+That moves #3 from "documentation gap" to blocking for the product's
+central claim, and makes it the highest-value kernel item this milestone
+found.
+
 ## Needed to complete a first working pipeline (not to prototype retrieval alone)
 
 ### 4. `ContextBuilder`'s output is terminal-shaped, not prompt-shaped
@@ -263,6 +283,61 @@ any programmatic consumer of `pkg/memory.Context` doing its own
 verification (evidence, citations, fact-checking) hits the same wall
 at the same layer.
 
+## Discovered dogfooding real repositories (Sprint 6 Milestone 3)
+
+### 16. `ContextPackage` collapses five distinct retrieval groups into one `RelevantFiles` field
+
+`internal/retriever` classifies results into nine groups —
+Architecture, Related ADRs, Rules, Related RFCs, Roadmap,
+Documentation, Related Issues, Related PRs, Other — and `eng context`
+prints all nine. `pkg/memory.ContextPackage` exposes five fields, so
+Architecture, Related RFCs, Roadmap, Documentation and Other are all
+flattened into `RelevantFiles` before a programmatic consumer sees
+them. The classification exists; the SDK discards it.
+
+**What AI Review needed:** to distinguish an architecture document from
+an RFC from a pull-request template, because RFC-0002's context-priority
+table is defined in exactly those terms (Architecture 100, Rules 95,
+Related ADRs 90, Related PRs 75, Documentation 60, README 20).
+
+**Measured impact.** Reviewing `engineering@3ebf16d`, one
+`RelevantFiles` list contained `ARCHITECTURE.md`, `RFC/0000-template.md`,
+`CODE_OF_CONDUCT.md`, `templates/pull_request_template.md` and
+`skills/README.md`, and `PromptBuilder` had no way to label them as
+anything other than one undifferentiated "Architecture & Documentation"
+section — so a code-of-conduct chunk and an architecture document are
+presented to the model as equally authoritative. `promptbuilder.flatten`
+already carries a comment recording that it collapses these to a single
+priority tier rather than guessing from file paths; this is that comment,
+promoted to a measured requirement.
+
+**Why the current SDK can't provide it:** `ContextPackage`'s five fields
+are the contract. The information is present one layer down
+(`kernel.RetrievalGroup` carries the label) and is thrown away at the
+`pkg/memory` boundary.
+
+**Smallest reusable kernel capability:** preserve the group label per
+`FileContext` — one `Group string` field, or a
+`map[string][]FileContext` — so any consumer can apply its own priority
+policy. Reusable because "how authoritative is this document" is a
+question every programmatic consumer of `Context` has to answer, and
+none of them can answer it from a path.
+
+### 17. No way to ask whether a workspace has been indexed
+
+`review .` must refuse to run against an unindexed workspace, since
+`memory.Open` will happily create an empty one and the review would then
+be silently ungrounded — a review that looks normal and cites nothing.
+`pkg/memory` exposes no way to ask, so `cmd/review/main.go` stats
+`.eng/memory.db` directly: a file path documented in `GO_SDK.md`, not an
+API. The consumer is depending on the kernel's on-disk layout.
+
+**Smallest reusable kernel capability:** something on `*Memory` that
+answers it — `Indexed() bool`, or the existing `eng status` health
+report exposed through the SDK. Any consumer that must not run
+ungrounded needs this, and the alternative is every one of them
+hard-coding the same path.
+
 ## Summary: what this means for AI Memory's next milestones
 
 Per the standing rule — "does this make AI Review better?" — items 1-3
@@ -272,6 +347,19 @@ Items 6-13 are real, but only become urgent once a first version of AI
 Review is running against real PRs and these limits are actually felt,
 not just anticipated — which is the entire point of building this repo's
 documentation before its code.
+
+Items 16-17 were discovered by running the pipeline against real
+repositories (Sprint 6 Milestone 3), and that milestone also **corrected
+#3**, which this document had asserted wrongly for two sprints because
+it was written from AI Memory's design rather than from running it.
+`eng add` does not exist. Nothing can put a target repository and
+`engineering/` in one workspace, which makes #3 blocking for AI Review's
+central claim rather than a documentation nicety — the single most
+important line in this document today.
+
+That correction is itself the strongest argument for the discipline this
+file exists to enforce: a requirement derived from reading code was
+wrong in the direction that mattered, and only a real run found it.
 
 Items 14-15 are the first two items in this document that were
 discovered by actually building a feature against the real SDK (Sprint
