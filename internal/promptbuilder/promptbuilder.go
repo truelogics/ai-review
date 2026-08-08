@@ -62,7 +62,7 @@ func New() *Builder {
 // yet)" for a human's benefit, RFC-0002), a prompt has no reason to
 // spend tokens telling a model a section is empty.
 func (b *Builder) Build(ctx context.Context, pkg memory.ContextPackage, diff domain.Diff) (domain.Prompt, error) {
-	kept := trim(flatten(pkg), b.budget())
+	kept := trim(flatten(pkg, diff), b.budget())
 	byLabel := groupByLabel(kept)
 
 	sections := []string{
@@ -177,10 +177,32 @@ func buildOutputSchema() string {
 // this implementation collapses RelevantFiles to one tier (60) and
 // leaves the Architecture/README distinction as a gap for a future
 // pkg/memory RFC amendment, not something faked here.
-func flatten(pkg memory.ContextPackage) []item {
+//
+// Context items whose Path is one of the diff's own changed files are
+// dropped. Sprint 6 Milestone 3 dogfooding found retrieval routinely
+// returning the change under review as its own grounding: reviewing
+// engineering@3ebf16d, the six highest-scoring context chunks (0.80,
+// 0.72, 0.62, 0.52, 0.47, 0.18) were all KERNEL_POLICY.md — the file the
+// diff adds — and ai-memory@658dcbf likewise got back its own new
+// GO_SDK.md and rfcs/0004-public-sdk.md. That is circular grounding:
+// the model already has every changed file in full in the Diff section,
+// so re-showing them as "context" spends budget that documented
+// decisions elsewhere in the repository should have had, and lets a
+// finding cite the very text under review as though it were established
+// prior art. Changed paths remain valid Reference targets (Validator
+// accepts them from the diff) — they just can't be their own evidence.
+func flatten(pkg memory.ContextPackage, diff domain.Diff) []item {
+	changed := map[string]bool{}
+	for _, p := range diff.Paths() {
+		changed[p] = true
+	}
+
 	var items []item
 	add := func(label string, priority int, files []memory.FileContext) {
 		for _, f := range files {
+			if changed[f.Path] {
+				continue
+			}
 			items = append(items, item{Label: label, Path: f.Path, Snippet: f.Snippet, Score: f.Score, Priority: priority})
 		}
 	}
@@ -195,8 +217,25 @@ func flatten(pkg memory.ContextPackage) []item {
 // trim sorts items by descending priority and keeps items until budget
 // is spent — lower-priority items are dropped individually, never a
 // whole label's group at once (RFC-0002).
+//
+// Within one priority tier, items are ordered by descending relevance
+// score. Sprint 6 Milestone 3 dogfooding found sorting on Priority
+// alone left AI Memory's own grouping order intact inside the
+// RelevantFiles tier (which flatten collapses to a single priority), so
+// prompts listed context in an order relevance had nothing to do with —
+// reviewing engineering@3ebf16d the emitted sequence ran 0.21, 0.19,
+// 0.33, 0.27, 0.20, 0.80, ... putting the single most relevant chunk
+// sixth. Presentation order is the visible half of the problem; the
+// consequential half is that a stable sort makes the budget cut on
+// arrival order, dropping a 0.80 chunk to keep a 0.19 one that merely
+// came first.
 func trim(items []item, budget int) []item {
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Priority > items[j].Priority })
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Priority != items[j].Priority {
+			return items[i].Priority > items[j].Priority
+		}
+		return items[i].Score > items[j].Score
+	})
 
 	var kept []item
 	spent := 0

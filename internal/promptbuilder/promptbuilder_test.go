@@ -156,3 +156,93 @@ func TestBuildDropsLowestPriorityItemsFirst(t *testing.T) {
 		t.Error("Build kept the lower-priority item despite the budget; want it dropped first")
 	}
 }
+
+// TestFlattenDropsContextForChangedFiles guards the fix for a Sprint 6
+// Milestone 3 dogfooding failure: retrieval returned the change under
+// review as its own grounding. Reviewing engineering@3ebf16d, the six
+// highest-scoring context chunks were all KERNEL_POLICY.md — the file
+// the diff adds. The model already has every changed file in the Diff
+// section; re-showing them as context spends budget and invites a
+// finding to cite the very text under review as prior art.
+func TestFlattenDropsContextForChangedFiles(t *testing.T) {
+	pkg := memory.ContextPackage{RelevantFiles: []memory.FileContext{
+		{Path: "KERNEL_POLICY.md", Score: 0.80, Snippet: "the file this diff adds"},
+		{Path: "CONTRIBUTING.md", Score: 0.27, Snippet: "an actual pre-existing document"},
+	}}
+	diff := domain.Diff{Files: []domain.FileChange{{Path: "KERNEL_POLICY.md", Status: "added"}}}
+
+	got := flatten(pkg, diff)
+	if len(got) != 1 {
+		t.Fatalf("flatten(...) returned %d items, want 1 (the changed file dropped)", len(got))
+	}
+	if got[0].Path != "CONTRIBUTING.md" {
+		t.Errorf("flatten(...) kept %q, want the unchanged document CONTRIBUTING.md", got[0].Path)
+	}
+}
+
+// TestBuildOmitsChangedFilesFromContextSections checks the same fix
+// end to end: a changed file must not reappear in a context section,
+// even though it still appears (once) in the Diff section.
+func TestBuildOmitsChangedFilesFromContextSections(t *testing.T) {
+	pkg := memory.ContextPackage{RelevantFiles: []memory.FileContext{
+		{Path: "KERNEL_POLICY.md", Score: 0.80, Snippet: "SELFCITEDSNIPPET"},
+	}}
+	diff := domain.Diff{
+		Files: []domain.FileChange{{Path: "KERNEL_POLICY.md", Status: "added"}},
+		Patch: "+the real diff body",
+	}
+	prompt, err := New().Build(context.Background(), pkg, diff)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if strings.Contains(prompt.Text, "SELFCITEDSNIPPET") {
+		t.Errorf("prompt still grounds the review in the changed file itself:\n%s", prompt.Text)
+	}
+	if !strings.Contains(prompt.Text, labelArchitecture+":") {
+		return // section correctly omitted entirely once its only item is dropped
+	}
+	t.Errorf("prompt kept an empty %q section, want it omitted:\n%s", labelArchitecture, prompt.Text)
+}
+
+// TestTrimEvictsByScoreWithinAPriorityTier guards the fix for the
+// Sprint 6 Milestone 3 ranking failure: trim sorted on Priority alone,
+// so within the single tier flatten collapses RelevantFiles into, the
+// stable sort preserved AI Memory's arrival order — and the budget cut
+// fell on arrival order, keeping a low-scoring chunk that merely came
+// first over the most relevant one.
+func TestTrimEvictsByScoreWithinAPriorityTier(t *testing.T) {
+	items := []item{
+		{Label: labelArchitecture, Path: "low.md", Snippet: strings.Repeat("x", 60), Score: 0.19, Priority: 60},
+		{Label: labelArchitecture, Path: "high.md", Snippet: strings.Repeat("y", 60), Score: 0.80, Priority: 60},
+	}
+	// Budget fits exactly one of the two items.
+	kept := trim(items, 70)
+	if len(kept) != 1 {
+		t.Fatalf("trim(...) kept %d items, want exactly 1 at this budget", len(kept))
+	}
+	if kept[0].Path != "high.md" {
+		t.Errorf("trim(...) kept %q (score %.2f), want the higher-scored high.md", kept[0].Path, kept[0].Score)
+	}
+}
+
+// TestTrimOrdersByScoreWithinAPriorityTier covers the visible half of
+// the same defect: even when nothing is dropped, context must be
+// presented most-relevant-first, not in retrieval's grouping order.
+func TestTrimOrdersByScoreWithinAPriorityTier(t *testing.T) {
+	items := []item{
+		{Path: "mid.md", Score: 0.33, Priority: 60},
+		{Path: "low.md", Score: 0.19, Priority: 60},
+		{Path: "high.md", Score: 0.80, Priority: 60},
+		{Path: "rule.md", Score: 0.05, Priority: 95},
+	}
+	kept := trim(items, 100000)
+	want := []string{"rule.md", "high.md", "mid.md", "low.md"}
+	if len(kept) != len(want) {
+		t.Fatalf("trim(...) kept %d items, want %d", len(kept), len(want))
+	}
+	for i, w := range want {
+		if kept[i].Path != w {
+			t.Errorf("trim(...)[%d] = %q, want %q (priority first, then score)", i, kept[i].Path, w)
+		}
+	}
+}
