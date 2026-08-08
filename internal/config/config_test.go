@@ -114,3 +114,39 @@ func equalStrings(got, want []string) bool {
 	}
 	return true
 }
+
+// TestWorkspaceDirDefaultsToRepository pins the pre-existing behavior: a
+// repository with no review.workspace is its own workspace.
+func TestWorkspaceDirDefaultsToRepository(t *testing.T) {
+	if got := Default().WorkspaceDir("/repos/app"); got != "/repos/app" {
+		t.Errorf("WorkspaceDir = %q, want the repository itself", got)
+	}
+}
+
+func TestWorkspaceDirResolvesRelativeToRepository(t *testing.T) {
+	cfg := Config{Review: Review{Workspace: "../workspace"}}
+	if got := cfg.WorkspaceDir("/repos/app"); got != "/repos/workspace" {
+		t.Errorf("WorkspaceDir = %q, want /repos/workspace", got)
+	}
+}
+
+func TestWorkspaceDirHonorsAbsolutePath(t *testing.T) {
+	cfg := Config{Review: Review{Workspace: "/srv/eng-workspace"}}
+	if got := cfg.WorkspaceDir("/repos/app"); got != "/srv/eng-workspace" {
+		t.Errorf("WorkspaceDir = %q, want the absolute path unchanged", got)
+	}
+}
+
+func TestLoadReadsWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte("review:\n  workspace: ../ws\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Review.Workspace != "../ws" {
+		t.Errorf("Review.Workspace = %q, want ../ws", cfg.Review.Workspace)
+	}
+}

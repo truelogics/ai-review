@@ -69,8 +69,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// (not a pkg/memory API — pkg/memory has no way to answer "has
 	// anything been indexed yet" today; a candidate future RFC-0004
 	// amendment, not solved here).
-	if _, err := os.Stat(filepath.Join(dir, ".eng", "memory.db")); os.IsNotExist(err) {
-		fmt.Fprintln(stderr, "Repository is not indexed.")
+	cfg, err := config.Load(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitSystemError
+	}
+
+	// The workspace, not the repository, is the indexing boundary — a
+	// review of this repository may be grounded in engineering knowledge
+	// registered from another one (.eng.yaml's review.workspace). Absent
+	// that setting the repository is its own workspace, unchanged.
+	workspaceDir := cfg.WorkspaceDir(dir)
+
+	if _, err := os.Stat(filepath.Join(workspaceDir, ".eng", "memory.db")); os.IsNotExist(err) {
+		fmt.Fprintf(stderr, "Workspace at %s is not indexed.\n", workspaceDir)
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Run:")
 		fmt.Fprintln(stderr, "    eng index .")
@@ -79,19 +91,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitNotIndexed
 	}
 
-	cfg, err := config.Load(dir)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitSystemError
-	}
-
 	p, err := selectProvider()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitSystemError
 	}
 
-	m, err := memory.Open(dir)
+	m, err := memory.Open(workspaceDir)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitSystemError

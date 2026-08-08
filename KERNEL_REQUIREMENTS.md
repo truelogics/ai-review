@@ -76,24 +76,48 @@ more repos into one workspace) — but there's no documented pattern for
 repo," and the facade in #2 needs to make this easy, not just possible.
 
 **Correction (Sprint 6 Milestone 3):** "already technically supports
-this" was wrong, and this document had it wrong because it was written
-by reading AI Memory's design rather than running it. `eng --help` lists
-`add` under "Planned, not yet implemented", and `pkg/memory` exposes no
-equivalent. There is today **no way at all** — CLI or SDK — to put a
-target repository and `engineering/` into one workspace.
+this" was wrong. `eng --help` lists `add` under "Planned, not yet
+implemented", so there is no CLI way to attach a second repository.
 
-The consequence is not theoretical. Every dogfooding run in Milestone 3
-returned `Rules: 0` and `ADRs: 0`, including the run against the
-`engineering` repository itself, because a review sees exactly one
-repository: its own. AI Review's entire Category B premise — grounding a
-review of some application repo in the org-wide rulebook — is
-unreachable today, and `review-benchmarks`' Category B cases can only be
-evaluated by placing the rules *inside* each case's own `repository/`
-fixture, which is not how a real repository is laid out.
+**Correction to the correction (Sprint 7) — and this entry's real
+lesson.** The paragraph above then overreached in the opposite
+direction, claiming there was "no way at all — CLI or SDK." That was
+also wrong: `pkg/memory.AddRepository` existed the whole time, and
+`Memory.Context` already searched across every registered repository.
+Attaching two repositories and retrieving from both was a dozen lines of
+Go, and had been since Sprint 3.
 
-That moves #3 from "documentation gap" to blocking for the product's
-central claim, and makes it the highest-value kernel item this milestone
-found.
+This entry has now been wrong twice, in opposite directions, for the
+same underlying reason both times: it was written from a *description*
+of AI Memory — first its design documents, then its CLI help text —
+instead of from running it. The rule this earns: **a kernel requirement
+is not recorded until the gap has been reproduced against the running
+kernel.** Reading is how a gap is suspected; a failing run is how it is
+known.
+
+**What was actually blocking `Rules: 0`**, established by testing each
+cause in isolation (Sprint 7):
+
+1. **`engineering/` contained no rules.** Its `rules/` directory held one
+   placeholder README and a registry of `.yaml` files — a format AI
+   Memory does not index, so even the three that existed were invisible.
+   The rulebook was empty, and unreadable where it was not empty.
+2. **`rules/README.md` classified as a readme, not a rule.**
+   `inferDocType` tested `base == "readme.md"` before the path segments.
+3. **No CLI surface.** Multi-repository workspaces worked from Go and
+   from nowhere else, so nobody built one.
+
+All three are fixed. A review of `ai-review`, against a workspace also
+holding `engineering`, now retrieves rules from `engineering` — the
+first time any AI Review run has retrieved an engineering rule.
+
+**What remains genuinely missing** is narrower than this entry claimed
+and is tracked as its own work: a first-class `workspaces` table and
+named workspaces, repository priority, "rules-only" repositories, and
+duplicate-path resolution across repositories. Repository attribution
+(the last of those) is now returned on every `FileContext`. The rest are
+the subject of AI Memory's Workspace Model RFC, and none of them blocks
+Category B today.
 
 ## Needed to complete a first working pipeline (not to prototype retrieval alone)
 
@@ -132,6 +156,15 @@ enough that `internal/collector/filesystem` should expose it too.
 ## Real gaps, not blocking a first version
 
 ### 6. No path-glob-scoped rule lookup
+
+**Confirmed by measurement (Sprint 7).** This entry was speculative when
+written. It is not now: the first AI Review run that ever retrieved an
+engineering rule retrieved `rules/ts-no-floating-promises.md` — a
+TypeScript rule — for a diff touching only Go files. Every rule carries
+an `applies_to` glob in its front matter; retrieval reads none of it, so
+rule relevance is decided purely by text similarity. With a rulebook of
+ten rules that is noise; with a hundred it is the difference between a
+rule section worth reading and one worth ignoring.
 
 `DOMAIN_MODEL.md`'s original Rule design included `applies_to: string[]`
 (glob patterns) and `KNOWLEDGE_MODEL.md` names "what rules apply to this

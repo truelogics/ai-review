@@ -33,6 +33,19 @@ type Knowledge struct {
 
 // Review holds settings review . itself acts on.
 type Review struct {
+	// Workspace points at the AI Memory workspace to review against,
+	// relative to the repository root (absolute paths are honored too).
+	// Empty means the repository is its own workspace — the pre-existing
+	// behavior, and still correct for a repository that carries all its
+	// own engineering knowledge.
+	//
+	// Setting this is what makes a review grounded in knowledge that
+	// lives in *another* repository. A workspace holding both the target
+	// repository and the organization's engineering knowledge base lets
+	// retrieval return the rule that governs a change from wherever that
+	// rule is actually written down, rather than only from the repository
+	// being changed.
+	Workspace string `yaml:"workspace"`
 	// DefaultBranch overrides ReviewTargetProvider's own auto-detection
 	// (origin/HEAD, then main, then master — RFC-0002) when set. Empty
 	// means "keep auto-detecting," the pre-existing behavior.
@@ -97,6 +110,21 @@ func (c Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+// WorkspaceDir resolves which directory holds the AI Memory workspace
+// for a review of repoDir. Review.Workspace is interpreted relative to
+// repoDir when relative; an unset value means repoDir is its own
+// workspace.
+func (c Config) WorkspaceDir(repoDir string) string {
+	ws := c.Review.Workspace
+	if ws == "" {
+		return repoDir
+	}
+	if filepath.IsAbs(ws) {
+		return filepath.Clean(ws)
+	}
+	return filepath.Clean(filepath.Join(repoDir, ws))
 }
 
 // MinSeverity returns Review.SeverityThreshold as a domain.Severity, and
