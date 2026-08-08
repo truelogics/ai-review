@@ -51,6 +51,26 @@ expects from AI Memory should get reflected back into
 [`ai-memory`](../ai-memory/)'s own RFC process, not just noted here and
 forgotten.
 
+## Position within the Engineering OS
+
+AI Review is the first application built on top of AI Memory.
+
+Its purpose is to validate and improve the Engineering OS by exercising
+the kernel in real engineering workflows.
+
+Responsibilities:
+
+- review orchestration
+- prompt construction
+- provider integration
+- evidence validation
+- formatting
+- benchmarking
+
+AI Review is a consumer of AI Memory.
+
+It is **not** the Engineering OS itself.
+
 ## Related repos
 
 | Repo | Role |
