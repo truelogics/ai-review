@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/truelogics/ai-memory/pkg/memory"
 	"github.com/truelogics/ai-review/internal/domain"
 	"github.com/truelogics/ai-review/internal/engine"
 )
@@ -58,7 +59,11 @@ func (r *Reviewer) Review(ctx context.Context, target domain.ReviewTarget) (doma
 	}
 	session.Task = task
 
-	pkg, err := r.Memory.Context(ctx, task.Description)
+	// The diff's own paths scope which engineering rules AI Memory
+	// returns (ai-memory RFC-0005).
+	pkg, err := r.Memory.ContextFor(ctx, task.Description, memory.ContextOptions{
+		ChangedPaths: diff.Paths(),
+	})
 	if err != nil {
 		return session, fmt.Errorf("reviewer: load context: %w", err)
 	}

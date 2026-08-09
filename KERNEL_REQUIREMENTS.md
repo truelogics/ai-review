@@ -65,7 +65,7 @@ result, err := m.Index(ctx, repoPath)       // or Sync
 bundle, err := m.Context(ctx, task)
 ```
 
-### 3. No documented multi-repo workspace pattern for a target repo plus the standard engineering knowledge base
+### 3. ~~No documented multi-repo workspace pattern~~ — RESOLVED (Sprint 7)
 
 AI Review reviewing some application repo almost certainly also wants
 `engineering/`'s rules and ADRs in the same search — a target repo's own
@@ -111,6 +111,12 @@ All three are fixed. A review of `ai-review`, against a workspace also
 holding `engineering`, now retrieves rules from `engineering` — the
 first time any AI Review run has retrieved an engineering rule.
 
+**Resolved.** `eng workspace create/list/attach/detach` ships, `eng
+index` indexes every attached repository, and `.eng.yaml`'s
+`review.workspace` points a review at a workspace. A review of
+`ai-review` against a workspace holding `ai-review` and `engineering`
+retrieves `engineering`'s rules.
+
 **What remains genuinely missing** is narrower than this entry claimed
 and is tracked as its own work: a first-class `workspaces` table and
 named workspaces, repository priority, "rules-only" repositories, and
@@ -155,9 +161,9 @@ enough that `internal/collector/filesystem` should expose it too.
 
 ## Real gaps, not blocking a first version
 
-### 6. No path-glob-scoped rule lookup
+### 6. ~~No path-glob-scoped rule lookup~~ — RESOLVED (Sprint 7, ai-memory RFC-0005)
 
-**Confirmed by measurement (Sprint 7).** This entry was speculative when
+**Confirmed by measurement, then fixed (Sprint 7).** This entry was speculative when
 written. It is not now: the first AI Review run that ever retrieved an
 engineering rule retrieved `rules/ts-no-floating-promises.md` — a
 TypeScript rule — for a diff touching only Go files. Every rule carries
@@ -165,6 +171,18 @@ an `applies_to` glob in its front matter; retrieval reads none of it, so
 rule relevance is decided purely by text similarity. With a rulebook of
 ten rules that is noise; with a hundred it is the difference between a
 rule section worth reading and one worth ignoring.
+
+**Resolved by ai-memory RFC-0005**, which also corrected the shape this
+entry assumed. Scoping as a *filter* over search results — what "path-
+glob-scoped rule lookup" implies — removed the wrong rule and surfaced
+nothing in its place, because a violation rarely quotes the rule it
+violates: the reviewed change's vocabulary and the governing rule's text
+shared no words at all. Rules are now *selected* by declared scope and
+merely ordered by text relevance. A Go change returns the Go rules; a
+markdown change returns the markdown rule; neither returns the other's.
+
+AI Review's part is `Reviewer` passing `diff.Paths()` to
+`memory.ContextFor`.
 
 `DOMAIN_MODEL.md`'s original Rule design included `applies_to: string[]`
 (glob patterns) and `KNOWLEDGE_MODEL.md` names "what rules apply to this

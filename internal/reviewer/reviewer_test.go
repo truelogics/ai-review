@@ -22,9 +22,10 @@ func (fakeTaskBuilder) Build(ctx context.Context, diff domain.Diff) (domain.Revi
 	return domain.ReviewTask{Diff: diff, Description: "fake task"}, nil
 }
 
-type fakeContextProvider struct{}
+type fakeContextProvider struct{ gotPaths []string }
 
-func (fakeContextProvider) Context(ctx context.Context, task string) (memory.ContextPackage, error) {
+func (f *fakeContextProvider) ContextFor(ctx context.Context, task string, opts memory.ContextOptions) (memory.ContextPackage, error) {
+	f.gotPaths = opts.ChangedPaths
 	return memory.ContextPackage{}, nil
 }
 
@@ -59,7 +60,7 @@ func newTestReviewer(t *testing.T, findings []domain.Finding) *Reviewer {
 	return &Reviewer{
 		TargetProvider: fakeTargetProvider{diff: domain.Diff{Files: []domain.FileChange{{Path: "a.go", Status: "modified"}}}},
 		TaskBuilder:    fakeTaskBuilder{},
-		Memory:         fakeContextProvider{},
+		Memory:         &fakeContextProvider{},
 		PromptBuilder:  fakePromptBuilder{},
 		Provider:       fakeProvider{},
 		Validator:      fakeValidator{review: domain.Review{Findings: findings}},
@@ -122,5 +123,39 @@ func TestReviewNothingToReviewShortCircuits(t *testing.T) {
 	_, err := r.Review(context.Background(), domain.WorkingTreeTarget{})
 	if err != ErrNothingToReview {
 		t.Fatalf("Review() error = %v, want ErrNothingToReview", err)
+	}
+}
+
+// TestReviewPassesChangedPathsToMemory pins the wiring ai-memory
+// RFC-0005 needs: without the diff's paths, AI Memory cannot scope the
+// Rules section and a Go change can be handed a TypeScript rule.
+func TestReviewPassesChangedPathsToMemory(t *testing.T) {
+	mem := &fakeContextProvider{}
+	rv := &Reviewer{
+		TargetProvider: fakeTargetProvider{diff: domain.Diff{
+			Files: []domain.FileChange{
+				{Path: "internal/provider/claude/claude.go", Status: "modified"},
+				{Path: "docs/PIPELINE.md", Status: "modified"},
+			},
+			Patch: "+something",
+		}},
+		TaskBuilder:   fakeTaskBuilder{},
+		Memory:        mem,
+		PromptBuilder: fakePromptBuilder{},
+		Provider:      fakeProvider{},
+		Validator:     fakeValidator{},
+		Formatter:     fakeFormatter{},
+	}
+	if _, err := rv.Review(context.Background(), domain.WorkingTreeTarget{}); err != nil {
+		t.Fatalf("Review: %v", err)
+	}
+	want := []string{"internal/provider/claude/claude.go", "docs/PIPELINE.md"}
+	if len(mem.gotPaths) != len(want) {
+		t.Fatalf("ChangedPaths = %v, want %v", mem.gotPaths, want)
+	}
+	for i := range want {
+		if mem.gotPaths[i] != want[i] {
+			t.Fatalf("ChangedPaths = %v, want %v", mem.gotPaths, want)
+		}
 	}
 }

@@ -37,8 +37,14 @@ type TaskBuilder interface {
 // narrow so Reviewer never needs the rest of pkg/memory (Index, Sync,
 // AddRepository, Search are not this engine's concern; RFC-0002 assumes
 // the workspace is already indexed).
+//
+// ContextFor rather than Context: the diff's changed paths let AI Memory
+// scope the Rules section to the rules that actually govern those files
+// (ai-memory RFC-0005). Without them, a review of Go files can be handed
+// a TypeScript rule — which is exactly what the first review that ever
+// retrieved an engineering rule was handed.
 type ContextProvider interface {
-	Context(ctx context.Context, task string) (memory.ContextPackage, error)
+	ContextFor(ctx context.Context, task string, opts memory.ContextOptions) (memory.ContextPackage, error)
 }
 
 // PromptBuilder turns a Context Package into a Provider-ready Prompt —
