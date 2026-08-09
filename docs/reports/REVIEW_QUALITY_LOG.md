@@ -3,7 +3,7 @@ doc: REVIEW_QUALITY_LOG
 audience: [human, agent]
 status: living
 owner: ai-review
-last_reviewed: 2026-08-08
+last_reviewed: 2026-08-09
 ---
 
 # Review Quality Log
@@ -393,3 +393,75 @@ engineering knowledge, and today a review cannot see any repository but
 its own (`KERNEL_REQUIREMENTS.md` #3). That is a blocking gap for the
 claim, independent of model quality — and it is the thing to fix before
 asking the alpha question again.
+
+---
+
+## 2026-08-09 — Retrieval/Ranking — rule *selection* works; rule *relevance* does not
+
+**Repository:** ai-review, grounded in `engineering` via a shared workspace
+**Review target:** `ai-review@4f8f3c2` (adds `output_config` JSON Schema to the Claude provider)
+
+**Status of earlier entries.** Sprints 7–8 changed three things this log
+asserted. Multi-repository workspaces have a CLI and a review can now
+retrieve another repository's rules (`Rules: 0` is no longer the state).
+Rules are selected by declared `applies_to` scope rather than text
+similarity (ai-memory RFC-0005). Evidence verification moved into the
+kernel (RFC-0006). The entries above stand as records of what was true
+when written; this one supersedes their conclusions.
+
+**The measurement.** The first run of the benchmark design this project
+actually needs — **Claude Code alone vs Claude Code + engineering-mcp**,
+same model, same diff, same day — rather than AI Review's own pipeline
+against a dead API key. This design needs no Anthropic credit, which is
+why it could run at all.
+
+**Arm A (ungrounded)** produced three findings from the diff alone: a
+hand-maintained `findingSchema` duplicating `validator.rawFinding` (the
+code's own comment says "keep the two in sync"), `OutputConfig` lacking
+`omitempty` so it serializes on every request, and an untyped
+`map[string]any` schema unchecked at compile time.
+
+**Arm B (grounded)** called `find_engineering_rules` and `get_context`.
+Seven rules came back, all correctly scoped to Go files. **None governed
+the defect.** `go-wrap-errors` ranked first at 0.19, and only because
+its own example text contains "validator: parse provider output: invalid
+character" — a coincidental match against the rule's illustration, not
+against the change. The other five scored 0.00.
+
+**Arm B added no finding Arm A did not have.**
+
+**Root cause.** Scope selection answers "which rules *could* apply to
+these files" and stops there. Ordering within that set is by text
+similarity, which RFC-0005 established is the wrong signal for rules —
+so with seven rules and five scoring zero, the order is arbitrary. The
+capability that is missing is the one between them: *which of the rules
+governing these files bears on **this** change.*
+
+**Category.** Ranking. Retrieval returned the right candidate set; what
+failed was ordering within it.
+
+**Fix.** None. Recorded, not fixed, per Rule #5: one case is not enough
+to choose between the candidate designs (rank by pattern specificity, so
+`internal/provider/**` outranks `go`; rank by rule severity; or admit
+that "does this rule bear on this change" is a reasoning task and belongs
+to the consumer, not the kernel). RFC-0005 already deferred specificity
+ranking for exactly this reason and this is the first evidence bearing
+on it.
+
+**Remaining limitations, stated plainly.**
+
+- **n=1, and the case was unfavorable by construction.** The defect —
+  a hand-duplicated schema — is generic, and no organizational rule
+  covers it. `FINDINGS.md` predicted this shape: grounding cannot help
+  where the issue is not organizational. A fair reading needs cases whose
+  defect *is* covered by a rule, which this run does not include.
+- **The baseline is not blind.** Both arms were the same model in one
+  session, which had already read much of this codebase. Arm A is
+  therefore a stronger baseline than a cold one, which understates
+  grounding's value rather than overstating it — but it is not the clean
+  comparison the design calls for. A real run needs separate sessions.
+- **This measures retrieval reaching a reasoning client, not review
+  quality.** Detection, Correctness, Evidence Quality, Traceability and
+  Hallucination Rate across the 25-case suite remain unmeasured, exactly
+  as this document has said since Milestone 3. What changed is that the
+  instrument now exists and needs no API credit.
