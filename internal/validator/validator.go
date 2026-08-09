@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/truelogics/ai-memory/pkg/memory"
 	"github.com/truelogics/ai-review/internal/domain"
@@ -67,7 +66,6 @@ func (v *Validator) Validate(ctx context.Context, raw domain.Completion, pkg mem
 	}
 
 	valid := realPaths(pkg, diff)
-	snippets := snippetsByPath(pkg)
 
 	findings := make([]domain.Finding, 0, len(payload.Findings))
 	for _, rf := range payload.Findings {
@@ -79,15 +77,20 @@ func (v *Validator) Validate(ctx context.Context, raw domain.Completion, pkg mem
 		}
 		var evidence []domain.Evidence
 		for _, re := range rf.Evidence {
-			snippet, ok := snippets[re.Document]
+			// AI Memory owns what counts as evidence, how an excerpt is
+			// matched, and how confidence is graded (ai-memory RFC-0006).
+			// This layer owns only the policy: an unverifiable claim is
+			// dropped, because a review is a finished artifact and there
+			// is nobody left to ask.
+			verified, ok := pkg.VerifyEvidence(re.Document, re.Excerpt)
 			if !ok {
-				continue // not a real memory.ContextPackage path — dropped, same as an unverifiable Reference
+				continue
 			}
-			confidence, ok := matchEvidence(re.Excerpt, snippet)
-			if !ok {
-				continue // Excerpt doesn't actually appear in what AI Memory returned for Document
-			}
-			evidence = append(evidence, domain.Evidence{Document: re.Document, Excerpt: cleanExcerpt(re.Excerpt), Confidence: confidence})
+			evidence = append(evidence, domain.Evidence{
+				Document:   verified.Qualified(),
+				Excerpt:    verified.Excerpt,
+				Confidence: toDomainConfidence(verified.Confidence),
+			})
 		}
 		findings = append(findings, domain.Finding{
 			Severity:   domain.Severity(rf.Severity),
@@ -128,76 +131,18 @@ func realPaths(pkg memory.ContextPackage, diff domain.Diff) map[string]bool {
 	return paths
 }
 
-// snippetsByPath maps each ContextPackage path to the Snippet text
-// PromptBuilder actually showed the Provider for it — the only content
-// Evidence can be verified against (RFC-0004's ContextPackage exposes no
-// fuller document/chunk content; see KERNEL_REQUIREMENTS.md). Diff paths
-// are deliberately excluded: they carry no Snippet, so they can never
-// back an Evidence claim, only a Reference. A path appearing in more
-// than one group keeps its first Snippet.
-func snippetsByPath(pkg memory.ContextPackage) map[string]string {
-	snippets := map[string]string{}
-	add := func(files []memory.FileContext) {
-		for _, f := range files {
-			if _, ok := snippets[f.Path]; !ok {
-				snippets[f.Path] = f.Snippet
-			}
-		}
+// toDomainConfidence maps AI Memory's Confidence onto this engine's own
+// (RFC-0001 Version 0.3). Two enums rather than one because Review's
+// Confidence also grades a Finding, which is a judgement no kernel makes.
+func toDomainConfidence(c memory.Confidence) domain.Confidence {
+	switch c {
+	case memory.ConfidenceHigh:
+		return domain.ConfidenceHigh
+	case memory.ConfidenceMedium:
+		return domain.ConfidenceMedium
+	case memory.ConfidenceLow:
+		return domain.ConfidenceLow
+	default:
+		return ""
 	}
-	add(pkg.RelevantFiles)
-	add(pkg.ADRs)
-	add(pkg.Rules)
-	add(pkg.RelatedIssues)
-	add(pkg.RelatedPRs)
-	return snippets
-}
-
-// matchEvidence reports whether excerpt is genuinely present in snippet
-// — the only verification Validator can do, since snippet (an FTS5
-// highlight, "**term**"-wrapped and "..."-truncated) is itself the only
-// content available (see snippetsByPath). Confidence reflects which
-// direction the containment ran: High when excerpt is found inside the
-// (usually longer) snippet, Medium when snippet is found inside a
-// broader excerpt the Provider quoted. Neither direction matching means
-// the claim is unverifiable and the caller drops it — never shown as
-// low-confidence evidence, since "evidence we couldn't verify" is not
-// evidence at all.
-func matchEvidence(excerpt, snippet string) (domain.Confidence, bool) {
-	normExcerpt := normalizeForMatch(excerpt)
-	normSnippet := normalizeForMatch(snippet)
-	if normExcerpt == "" || normSnippet == "" {
-		return "", false
-	}
-	if strings.Contains(normSnippet, normExcerpt) {
-		return domain.ConfidenceHigh, true
-	}
-	if strings.Contains(normExcerpt, normSnippet) {
-		return domain.ConfidenceMedium, true
-	}
-	return "", false
-}
-
-// cleanExcerpt strips FTS5 snippet markup a verbatim-quoting Provider
-// naturally copies along with the real text it's echoing (PromptBuilder
-// shows Snippet, "**"-highlighted, exactly as FTS5 produced it — see
-// KERNEL_REQUIREMENTS.md's Evidence Engine section) — a real reviewer
-// reading Formatter's output should see a clean quote, not raw markdown
-// asterisks the retrieval layer added for a terminal's benefit. Also
-// collapses embedded newlines from a Snippet spanning a source line
-// break, so Formatter's %q rendering shows one readable line, not a
-// literal "\n" escape.
-func cleanExcerpt(s string) string {
-	s = strings.ReplaceAll(s, "**", "")
-	return strings.Join(strings.Fields(s), " ")
-}
-
-// normalizeForMatch strips FTS5 snippet markup ("**", "...") and
-// collapses whitespace/case so a Provider's quoted excerpt can be
-// compared against the raw snippet text without either side's
-// formatting causing a spurious mismatch.
-func normalizeForMatch(s string) string {
-	s = strings.ToLower(s)
-	s = strings.ReplaceAll(s, "**", "")
-	s = strings.ReplaceAll(s, "...", " ")
-	return strings.Join(strings.Fields(s), " ")
 }
