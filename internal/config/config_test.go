@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 func TestLoadMissingFileReturnsDefault(t *testing.T) {

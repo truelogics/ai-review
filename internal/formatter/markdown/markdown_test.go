@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 func TestFormatRendersSummaryConfidenceSuggestionsQuestions(t *testing.T) {

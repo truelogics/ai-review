@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/truelogics/ai-memory/pkg/memory"
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-kernel/pkg/memory"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 func TestValidateDropsReferencesToUnknownPaths(t *testing.T) {

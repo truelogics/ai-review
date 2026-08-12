@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 // FileName is the config file's name, read from a target repository's

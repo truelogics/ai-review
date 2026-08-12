@@ -2,13 +2,13 @@
 doc: RFC-index
 audience: [human, agent]
 status: living
-owner: ai-review
+owner: engineering-review
 last_reviewed: 2026-08-03
 ---
 
 # RFCs
 
-Design proposals for AI Review / the Engineering Review Engine.
+Design proposals for Engineering Review / the Engineering Review Engine.
 Significant changes are discussed here before implementation.
 
 ## Product RFCs vs. implementation RFCs

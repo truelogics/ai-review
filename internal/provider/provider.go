@@ -11,8 +11,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/truelogics/ai-review/internal/domain"
-	"github.com/truelogics/ai-review/internal/engine"
+	"github.com/truelogics/engineering-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/engine"
 )
 
 // ErrorKind classifies why a Provider implementation's call failed —

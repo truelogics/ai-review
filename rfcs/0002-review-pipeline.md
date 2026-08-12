@@ -27,11 +27,11 @@ Defines the concrete runtime behavior of the Engineering Review Engine
 for its one v1 entry point, `review .`: what `ReviewTarget` it resolves
 to by default and how `ReviewTargetProvider` turns that into a `Diff`,
 how a `ReviewTask` gets built from that diff without a second LLM call,
-what AI Memory is assumed to already have indexed, how `PromptBuilder`
+what Engineering Kernel is assumed to already have indexed, how `PromptBuilder`
 allocates a fixed token budget across prioritized context objects and
 the diff, what determinism guarantees the `Provider` call makes and
 doesn't, how `Validator` checks a `Finding`'s `Reference`s against what
-AI Memory actually returned, and what the engine does on every failure
+Engineering Kernel actually returned, and what the engine does on every failure
 path (no diff, no index, provider timeout) — down to specific exit
 codes — instead of leaving each an unstated implementation choice.
 
@@ -114,7 +114,7 @@ target it was given.
 
 An empty `Diff` (nothing changed) short-circuits the entire pipeline
 right after Resolve Target: the engine prints "nothing to review" and
-exits `0`, without calling AI Memory or a Provider. No cost or latency
+exits `0`, without calling Engineering Kernel or a Provider. No cost or latency
 is spent on a no-op review.
 
 ### TaskBuilder: no second LLM call to build a task
@@ -141,7 +141,7 @@ the same tokens, capped at 40 to bound query size on a large diff. Still
 no Provider call, still the same output for the same input — the fix
 adds a second deterministic source, it doesn't relax reproducibility.
 
-### AI Memory: assumed already indexed, not indexed on demand
+### Engineering Kernel: assumed already indexed, not indexed on demand
 
 `review .` calls `pkg/memory.Context(ctx, task)` against a workspace
 that must already exist and be synced. It does **not** call `Index` or
@@ -161,7 +161,7 @@ fixes it (`KERNEL_REQUIREMENTS.md` #12's "index if stale" convenience is
 still explicitly deferred — see Alternatives — but the failure itself
 should never leave a developer guessing what to do next). This keeps a
 review's latency predictable too: every `review .` run does exactly one
-AI Memory call and one Provider call, never a variable-length reindex
+Engineering Kernel call and one Provider call, never a variable-length reindex
 first.
 
 ### PromptBuilder: prioritized context objects, not sections
@@ -187,7 +187,7 @@ runs out mid-list, the remaining lowest-priority objects are dropped
 individually — never a whole `ContextPackage` field at once, and never
 the diff, which is not part of this list's trimming at all. This is a
 finer-grained version of the same idea `internal/retriever.Priority`
-already uses in AI Memory, but at the level of individual context
+already uses in Engineering Kernel, but at the level of individual context
 objects rather than whole labeled groups, so losing the token budget by
 one item doesn't cost an entire category of context. The priority table
 is deliberately a flat, ordered list rather than a `ContextPackage`-field
@@ -222,7 +222,7 @@ diff. A `Reference` that doesn't match a real path is dropped from that
 `Finding` (the `Finding` itself is still kept and shown) rather than
 trusting an unverifiable citation — a direct, concrete answer to
 RFC-0001's hallucination risk. This is a validation step in the engine,
-not an AI Memory change: AI Memory already returned real paths; the
+not an Engineering Kernel change: Engineering Kernel already returned real paths; the
 engine just refuses to repeat back a path the model invented instead.
 
 Keeping this as its own stage (rather than, say, checking references
@@ -259,7 +259,7 @@ have to guess which kind of failure occurred:
 | 0    | Review completed (regardless of what severities the findings contain) |
 | 1    | System error (unexpected/internal failure) |
 | 2    | Invalid usage (bad flags/arguments) |
-| 3    | Repository not indexed (see AI Memory, above) |
+| 3    | Repository not indexed (see Engineering Kernel, above) |
 | 4    | Provider failure (after its one retry) |
 
 Findings gating a build (e.g. "fail CI on any error-severity finding")
@@ -292,7 +292,7 @@ here.
   telling the developer to sync first is simpler to reason about.
 - **Trust `Provider`-returned references without validation.** Rejected:
   directly reintroduces the hallucination risk RFC-0001 named, for no
-  benefit — validating a reference against paths AI Memory already
+  benefit — validating a reference against paths Engineering Kernel already
   returned is cheap and entirely local.
 - **Retry indefinitely (or with backoff) on Provider failure.** Rejected
   for v1: a single retry keeps failure behavior predictable and fast;
@@ -301,11 +301,11 @@ here.
 
 ## Trade-offs & risks
 
-- **A deterministic file-list description was a weaker AI Memory query
+- **A deterministic file-list description was a weaker Engineering Kernel query
   than a well-written natural-language summary would be — confirmed, not
   just theorized.** Dogfooding (Sprint 4 Milestone 5) ran the exact
   file-path-only `Description` this RFC originally specified against
-  three real repositories (`ai-memory`, `ai-review`, `engineering`), each
+  three real repositories (`engineering-kernel`, `engineering-review`, `engineering`), each
   with a real diff that contradicted a real, indexed decision. Three for
   three, the file-path query missed the document a grounded review
   needed; a natural-language query about the same change found it
@@ -342,7 +342,7 @@ here.
 0. **The full lifecycle end to end against a deterministic
    `FakeProvider`** — a `Provider` implementation that returns
    fixed, structured `Finding`s instead of calling a real LLM. Proves
-   `ReviewTargetProvider` -> `TaskBuilder` -> AI Memory -> `PromptBuilder`
+   `ReviewTargetProvider` -> `TaskBuilder` -> Engineering Kernel -> `PromptBuilder`
    -> `Provider` -> `Validator` -> `Formatter` end to end, and validates
    every contract in RFC-0001 Section 8, before any real-provider
    variability (rate limits, malformed output, cost, latency) enters the

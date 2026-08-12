@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 // countingProvider fails with a fixed ErrorKind for its first

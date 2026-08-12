@@ -1,9 +1,9 @@
-module github.com/truelogics/ai-review
+module github.com/truelogics/engineering-review
 
 go 1.25.0
 
 require (
-	github.com/truelogics/ai-memory v0.1.0-alpha
+	github.com/truelogics/engineering-kernel v0.1.0-alpha
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -21,4 +21,4 @@ require (
 	modernc.org/sqlite v1.55.0 // indirect
 )
 
-replace github.com/truelogics/ai-memory => ../ai-memory
+replace github.com/truelogics/engineering-kernel => ../engineering-kernel

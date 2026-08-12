@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 // GitProvider resolves domain.ReviewTarget values against one working

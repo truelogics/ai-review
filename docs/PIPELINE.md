@@ -2,7 +2,7 @@
 doc: PIPELINE
 audience: [human, agent]
 status: draft
-owner: ai-review
+owner: engineering-review
 last_reviewed: 2026-08-04
 ---
 
@@ -29,10 +29,10 @@ ReviewTarget            what to review — WorkingTree, Commit, Branch, PR, Rang
 ReviewTargetProvider     resolves the target into a Diff — git today, a host API later
    │
    ▼
-Task Builder            diff -> one AI Memory query (or several)
+Task Builder            diff -> one Engineering Kernel query (or several)
    │
    ▼
-AI Memory              pkg/memory.Context(ctx, task) — the kernel
+Engineering Kernel              pkg/memory.Context(ctx, task) — the kernel
    │
    ▼
 Context Package        diff + ContextPackage, one payload
@@ -59,7 +59,7 @@ Developer
 
 Twelve stages, but only one of them talks to a network before the LLM
 call: none. `ReviewTargetProvider`, Task Builder, Validator, and
-Formatter are pure, local, and deterministic; AI Memory is a Go function
+Formatter are pure, local, and deterministic; Engineering Kernel is a Go function
 call in-process (`ARCHITECTURE.md`'s "why a library, not a server" still
 holds); Provider is the only stage that leaves the machine.
 
@@ -74,8 +74,8 @@ this one:
 | This document      | `ARCHITECTURE.md`   | Same stage? |
 |---------------------|----------------------|-------------|
 | ReviewTarget + ReviewTargetProvider | Diff Reader | yes — split in two and named as public contracts (RFC-0001 §8, Version 0.2): `ARCHITECTURE.md`'s single "Diff Reader" hardcoded one strategy; this replaces it with a resolvable target plus the component that resolves it |
-| Task Builder         | Context Requester    | yes — renamed: it builds a `task` string, AI Memory's actual input shape (`pkg/memory.Context(ctx, task string)`), not an abstract "request" |
-| AI Memory            | AI Memory            | yes — now a real call, `pkg/memory.Context`, not a placeholder |
+| Task Builder         | Context Requester    | yes — renamed: it builds a `task` string, Engineering Kernel's actual input shape (`pkg/memory.Context(ctx, task string)`), not an abstract "request" |
+| Engineering Kernel            | Engineering Kernel            | yes — now a real call, `pkg/memory.Context`, not a placeholder |
 | Context Package      | Context Package      | yes — now has a concrete shape: `memory.ContextPackage`, plus the diff |
 | Prompt Builder       | Prompt Builder       | yes |
 | Provider             | LLM                  | yes — renamed to name the abstraction, not one implementation |
@@ -110,20 +110,20 @@ exists at this stage) or gets generated from the diff itself is open —
 same open question `KERNEL_REQUIREMENTS.md` #5 and `ARCHITECTURE.md`'s
 Context Requester section already named; not resolved by this document.
 
-### AI Memory
+### Engineering Kernel
 
 Not part of this repo. Exactly one call: `pkg/memory.Context(ctx, task)`,
 returning a `ContextPackage` (`RelevantFiles`, `ADRs`, `Rules`,
 `RelatedIssues`, `RelatedPRs`). Everything upstream of this stage exists
 to produce a good `task` string; everything downstream exists to consume
-`ContextPackage` well. AI Review does not call `Search`, `Index`, or
+`ContextPackage` well. Engineering Review does not call `Search`, `Index`, or
 `Sync` mid-review — indexing the target repo (and `engineering/`
 alongside it, per `KERNEL_REQUIREMENTS.md` #3) is a precondition this
 pipeline assumes is already satisfied, not a stage of a single review run.
 
 ### Context Package
 
-The diff plus AI Memory's `ContextPackage`, combined into one payload for
+The diff plus Engineering Kernel's `ContextPackage`, combined into one payload for
 Prompt Builder. Whether the diff and context stay separate fields or get
 interleaved (context placed next to the file it's relevant to) is still
 open — `KERNEL_REQUIREMENTS.md`'s open question, unchanged by Sprint 3.
@@ -136,7 +136,7 @@ output schema) that can each change without the others shifting. Owns
 token-budget management: a large diff plus a large `ContextPackage` can
 exceed a model's context window, so something here decides what gets
 trimmed and in what priority order (`KERNEL_REQUIREMENTS.md` #4 — nothing
-in AI Memory estimates token size today; that responsibility lives here,
+in Engineering Kernel estimates token size today; that responsibility lives here,
 not in the kernel, unless a real need later says otherwise).
 
 ### Provider
@@ -202,14 +202,14 @@ Unresolved by Sprint 3, still relevant to specific stages above:
 
 - **#4 — token-budget awareness & citable structure**: lives in Prompt
   Builder and Structured Findings respectively, as noted above, until a
-  real need pushes some of it into AI Memory instead.
+  real need pushes some of it into Engineering Kernel instead.
 - **#5 — diff-range input**: now addressed by `ReviewTarget`/
   `ReviewTargetProvider` (RFC-0001 §8-9, RFC-0002) rather than left open
   — a `RangeTarget` covers an arbitrary ref range once a
   `ReviewTargetProvider` implementation resolves it; still not built in
   v1 (`WorkingTreeTarget` is the only one that is), and still open
   whether `internal/collector/filesystem` should expose range-diffing
-  generically for AI Memory's own use once a second consumer wants it.
+  generically for Engineering Kernel's own use once a second consumer wants it.
 - **#6 — path-glob-scoped rule lookup**: Task Builder can only ask AI
   Memory to keyword-search Rules today, not "rules whose `applies_to`
   matches these changed paths." Real gap, not blocking a first version.

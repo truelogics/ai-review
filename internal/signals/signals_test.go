@@ -3,8 +3,8 @@ package signals
 import (
 	"testing"
 
-	"github.com/truelogics/ai-memory/pkg/memory"
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-kernel/pkg/memory"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 // The Sprint 9 case: a change to the Claude provider, and the seven

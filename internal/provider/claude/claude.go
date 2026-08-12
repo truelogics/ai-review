@@ -13,8 +13,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/truelogics/ai-review/internal/domain"
-	"github.com/truelogics/ai-review/internal/provider"
+	"github.com/truelogics/engineering-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/provider"
 )
 
 const (

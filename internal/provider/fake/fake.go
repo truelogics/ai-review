@@ -7,7 +7,7 @@ package fake
 import (
 	"context"
 
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 // Provider always returns the same fixed, structured Completion,

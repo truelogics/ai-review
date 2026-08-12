@@ -12,7 +12,7 @@ resulting_adr:
 # RFC 0001 — Engineering Review Engine
 
 > This is a **Product RFC**, not an implementation RFC — the first of its
-> kind in the Engineering OS. AI Memory's RFCs (0001-0004) answered "how
+> kind in the Engineering OS. Engineering Kernel's RFCs (0001-0004) answered "how
 > should the kernel work?" This one answers "what does an Engineering AI
 > application need from the kernel, and what should it feel like to use
 > one?" Package layout, file structure, and Go implementation details are
@@ -24,7 +24,7 @@ resulting_adr:
 >
 > Naming: this document designs the **Engineering Review Engine** — the
 > reusable core that reasons about a diff plus engineering context and
-> produces findings. **AI Review** (`review .`, a CLI) is its first
+> produces findings. **Engineering Review** (`review .`, a CLI) is its first
 > frontend, not the thing itself. A GitHub App, a VS Code extension, or a
 > CI check are all future frontends over the same engine; none of them
 > should require this RFC to change.
@@ -109,7 +109,7 @@ ReviewTargetProvider resolves it (ReviewTarget -> Diff — see Section 8)
 TaskBuilder normalizes it       (Diff -> ReviewTask — see Section 8)
    │
    ▼
-AI Memory builds context       (pkg/memory.Context — one call)
+Engineering Kernel builds context       (pkg/memory.Context — one call)
    │
    ▼
 Prompt created                 (Context Package -> structured prompt)
@@ -134,7 +134,7 @@ is this RFC's subject.
 Engineering Review Engine
         │
         ▼
-   AI Memory SDK              (pkg/memory — the only import)
+   Engineering Kernel SDK              (pkg/memory — the only import)
         │
         ▼
   Engineering Memory           (the kernel: search, retrieve, assemble)
@@ -148,12 +148,12 @@ Engineering Review Engine
 Dependencies, explicitly:
 
 - The engine depends on `pkg/memory` only — never on anything under
-  `ai-memory/internal/*` (`engineering/KERNEL_POLICY.md`, Rule #3).
+  `engineering-kernel/internal/*` (`engineering/KERNEL_POLICY.md`, Rule #3).
 - The engine depends on an LLM Provider at exactly one point (Section
   7) — everything upstream of that call is local and deterministic.
 - The engine does **not** depend on GitHub, CI, or any hosted service.
   It depends on a local git repository and a local (or already-synced)
-  AI Memory workspace.
+  Engineering Kernel workspace.
 - Git (or, later, a hosted version-control API) is only ever touched
   behind `ReviewTargetProvider` (Section 8) — `Reviewer` itself never
   imports a git library or calls a host API directly. The engine should
@@ -224,7 +224,7 @@ type PromptBuilder interface {
     Build(ctx context.Context, pkg ContextPackage, diff Diff) (Prompt, error)
 }
 
-// Validator checks a Provider's raw Completion against what AI Memory
+// Validator checks a Provider's raw Completion against what Engineering Kernel
 // and the diff actually contained, before it becomes a trusted Review —
 // today, that every Finding.Reference points at a real path (RFC-0002's
 // anti-hallucination layer). Later checks (line numbers, rule ids) are
@@ -247,7 +247,7 @@ Nothing else is public. A frontend does not construct a `Prompt` by
 hand, does not call a `Provider` directly, does not build a `ReviewTask`
 or a `ReviewTarget` by hand either, and does not know how `Reviewer`
 gets its `ContextPackage` — exactly the discipline `pkg/memory`
-established for AI Memory itself (`engineering/KERNEL_POLICY.md`).
+established for Engineering Kernel itself (`engineering/KERNEL_POLICY.md`).
 
 ## 9. Data Model
 
@@ -282,7 +282,7 @@ type ReviewSession struct {
 }
 
 // ReviewTask is TaskBuilder's output — a diff plus enough identity to
-// build an AI Memory task string from it. The one shape AI Memory and
+// build an Engineering Kernel task string from it. The one shape Engineering Kernel and
 // PromptBuilder depend on, regardless of which ReviewTarget produced
 // the underlying Diff.
 type ReviewTask struct {
@@ -334,7 +334,7 @@ type Finding struct {
 }
 
 type Severity string
-// error | warning | info — mirrors AI Memory's Rule severity concept
+// error | warning | info — mirrors Engineering Kernel's Rule severity concept
 // (KERNEL_REQUIREMENTS.md #7), not yet queryable there, but the shape
 // this engine's own Findings should already carry regardless.
 
@@ -356,19 +356,19 @@ type Confidence string
 // automatically) is explicitly out of scope (Section 4) until a
 // version that isn't this one.
 
-// Reference points a Finding back at whatever AI Memory result
+// Reference points a Finding back at whatever Engineering Kernel result
 // justified it — the "citable structure" PIPELINE.md's Structured
 // Findings stage names.
 type Reference struct {
     Path  string  // the ADR, rule, or doc this finding cites
-    Score float64 // AI Memory's own relevance score, carried through
+    Score float64 // Engineering Kernel's own relevance score, carried through
 }
 
 // Evidence grounds a Finding in a specific, checkable passage (Version
 // 0.4, the Evidence Engine) — the difference between "the reviewer says
 // so" and "here is the exact text that says so." Validator only ever
 // keeps an Evidence entry once it has verified Excerpt is actually
-// present in what AI Memory returned for Document — never a Provider's
+// present in what Engineering Kernel returned for Document — never a Provider's
 // unverified claim.
 type Evidence struct {
     Document   string     // a real memory.ContextPackage path, never a diff-only path
@@ -412,7 +412,7 @@ hallucination check (line numbers, rule ids) is new logic inside one
   `PromptBuilder`'s design (Section 8) carries most of this risk.
 - **Hallucination.** A Provider can assert a Reference that doesn't
   actually support a Finding. Requiring `Reference.Path` to point at a
-  real AI Memory result (not a free-text citation the model invents)
+  real Engineering Kernel result (not a free-text citation the model invents)
   bounds this, but doesn't eliminate it — a model can still misread
   a real document.
 - **Token limits / context size.** A large diff plus a large
@@ -424,11 +424,11 @@ hallucination check (line numbers, rule ids) is new logic inside one
   context-heavy prompt; a large `ContextPackage` is a more expensive
   call, not just a better one. Not solved by this RFC — a real
   constraint on how aggressively `PromptBuilder` should include context.
-- **Performance.** AI Memory's retrieval is local and fast; the
+- **Performance.** Engineering Kernel's retrieval is local and fast; the
   Provider call is the pipeline's one unbounded-latency step. A review
   command's perceived speed is almost entirely the Provider's, not this
   engine's.
-- **Context staleness.** If AI Memory's index doesn't reflect the
+- **Context staleness.** If Engineering Kernel's index doesn't reflect the
   branch actually being reviewed, findings can cite architecture that's
   already been superseded by the very PR under review —
   `PIPELINE.md`'s open question #13, unresolved here.
@@ -453,10 +453,10 @@ Later versions, not implementation tasks for this one:
   (`KERNEL_REQUIREMENTS.md` #6-7), once a real review is limited by
   their absence rather than anticipating it.
 - "Similar past PRs" as a `Reference` source, once GitHub Issue/PR
-  ingestion exists as an AI Memory Source (`KERNEL_REQUIREMENTS.md` #8)
+  ingestion exists as an Engineering Kernel Source (`KERNEL_REQUIREMENTS.md` #8)
   — explicitly not before then.
 - A versioning/compatibility policy for this engine's own public
-  contracts (Section 8), mirroring the open question AI Memory still
+  contracts (Section 8), mirroring the open question Engineering Kernel still
   has for `pkg/memory` (RFC-0004) — deferred for the same reason: no
   second consumer of this engine exists yet to need it.
 
@@ -468,7 +468,7 @@ reading every section:
 
 **Version 0.1**
 
-- AI Memory is the only context provider — no other knowledge source
+- Engineering Kernel is the only context provider — no other knowledge source
   feeds a review.
 - The Review Engine is provider-agnostic — `Reviewer` depends on
   `Provider` by interface, never on a specific LLM.
@@ -530,7 +530,7 @@ reading every section:
   additive to `References`, not a replacement for it. `References`
   remains the plain "does this path exist" check; `Evidence` is a
   stricter layer that also verifies the *quoted text* is genuinely
-  present in what AI Memory returned.
+  present in what Engineering Kernel returned.
 - Verification, and the confidence assigned to a kept `Evidence` entry,
   is entirely `Validator`'s judgment — never the Provider's self-report.
   A Provider has no way to know whether its own quote is genuinely
@@ -539,7 +539,7 @@ reading every section:
 - `Evidence.Section` is defined but never populated in v1: the current
   `memory.ContextPackage` (RFC-0004) exposes no heading/section data for
   `Validator` to verify one against. Recorded as a candidate kernel
-  capability, not built around — see `ai-review/KERNEL_REQUIREMENTS.md`
+  capability, not built around — see `engineering-review/KERNEL_REQUIREMENTS.md`
   #14-15.
 - No change to `Formatter`, `Validator`, `PromptBuilder`, or `Reviewer`'s
   signatures (Section 8, still frozen) — same discipline as Version 0.3.

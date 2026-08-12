@@ -11,8 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/truelogics/ai-memory/pkg/memory"
-	"github.com/truelogics/ai-review/internal/domain"
+	"github.com/truelogics/engineering-kernel/pkg/memory"
+	"github.com/truelogics/engineering-review/internal/domain"
 )
 
 // Validator implements engine.Validator.

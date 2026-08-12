@@ -1,6 +1,6 @@
 package domain
 
-import "github.com/truelogics/ai-memory/pkg/memory"
+import "github.com/truelogics/engineering-kernel/pkg/memory"
 
 // ReviewSession is one review run end to end — every intermediate
 // artifact Reviewer produces, attached to one object: what was asked
